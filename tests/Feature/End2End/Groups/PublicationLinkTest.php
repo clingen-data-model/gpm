@@ -221,17 +221,15 @@ class PublicationLinkTest extends TestCase
         $this->getJson('/api/groups/'.$group->uuid.'/publications')->assertOk()->assertJsonCount(3);
     }
 
-    public function test_corrective_migration_removes_ownership_without_deleting_records(): void
+    public function test_publications_belong_to_groups_without_annual_update_ownership(): void
     {
         $group = Group::factory()->create();
         $pub = $this->publication($group);
-        $migration = require database_path('migrations/2026_11_13_000001_remove_annual_update_id_from_publications.php');
+        // RefreshDatabase applies the current migrations; the removed corrective
+        // migration is no longer part of the supported schema lifecycle.
         $this->assertFalse(\Illuminate\Support\Facades\Schema::hasColumn('publications', 'annual_update_id'));
-        $migration->down();
-        $this->assertTrue(\Illuminate\Support\Facades\Schema::hasColumn('publications', 'annual_update_id'));
-        $migration->up();
-        $this->assertFalse(\Illuminate\Support\Facades\Schema::hasColumn('publications', 'annual_update_id'));
-        $this->assertNotNull($pub->fresh());
+        $this->assertTrue($pub->fresh()->group->is($group));
+        $this->assertTrue($group->publications()->first()->is($pub));
     }
 
     public function test_relationship_migration_rolls_back_and_reapplies(): void

@@ -3,7 +3,7 @@
 namespace App\Modules\Group\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
-use App\Modules\Group\Actions\{InactivationAnswersValidate, InactivationRequestStart, InactivationContacts, InactivationPublications, InactivationUploadLimit};
+use App\Modules\Group\Actions\{InactivationAnswersValidate, InactivationRequestStart, InactivationContacts, InactivationPublications, InactivationUploadLimit, InactivationParent};
 use App\Modules\Group\Http\Resources\ExpertPanelInactivationRequestResource;
 use App\Modules\Group\Models\{Group, ExpertPanelInactivationRequest};
 use Illuminate\Http\Request;
@@ -164,9 +164,11 @@ class InactivationRequestController extends Controller
         return response()->json([
             'members' => $contacts->members($group), 'receiving_members' => $selectedMembers,
             'receiving_liaison_suggestions' => $suggestions,
+            'parent_groups' => Group::whereIn('group_type_id', [config('groups.types.cdwg.id'), config('groups.types.sccdwg.id')])->orderBy('name')->get()->map(fn ($g) => ['id' => $g->id, 'name' => $g->display_name, 'type' => $g->is_sccdwg ? 'sccdwg' : 'cdwg']),
             'receiving_groups' => $receivers->map(fn ($g) => [
                 'id' => $g->id, 'name' => $g->display_name, 'affiliation_id' => (string) $g->affiliation_id,
-                'parent_name' => $g->parent?->display_name,
+                'parent_name' => InactivationParent::name($g), 'parent_group_id' => InactivationParent::id($g),
+                'parent_type' => $g->is_scvcep ? 'sccdwg' : 'cdwg',
             ]),
         ]);
     }

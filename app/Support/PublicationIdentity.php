@@ -7,6 +7,13 @@ class PublicationIdentity
     // Match aliases supplied by the API, including records saved under different sources.
     public static function count(iterable $publications): int
     {
+        return count(self::groups($publications));
+    }
+
+    // Return equivalent records in input order, using the same transitive aliases as report counts.
+    public static function groups(iterable $publications): array
+    {
+        $records = [];
         $parents = [];
         $aliases = [];
         $root = function ($id) use (&$parents, &$root) {
@@ -14,6 +21,7 @@ class PublicationIdentity
         };
         foreach ($publications as $publication) {
             $id = $publication->id;
+            $records[$id] = $publication;
             $parents[$id] = $id;
             $ids = [];
             foreach (['pmcid', 'pmid', 'doi', 'url'] as $source) {
@@ -31,6 +39,8 @@ class PublicationIdentity
                 $aliases[$key] = $id;
             }
         }
-        return count(array_unique(array_map($root, array_keys($parents))));
+        $groups = [];
+        foreach ($records as $id => $publication) $groups[$root($id)][] = $publication;
+        return array_values($groups);
     }
 }

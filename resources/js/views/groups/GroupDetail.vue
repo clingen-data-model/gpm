@@ -566,8 +566,8 @@ export default {
           <tab-item label="Funding Awards" :visible="group.is_ep">
             <FundingAwardsTab v-if="group.expert_panel?.uuid" :expert-panel="group.expert_panel" />
           </tab-item>
-          <tab-item label="Inactivation Request" :visible="group.is_gcep || group.is_vcep || group.is_scvcep">
-            <InactivationRequest v-if="group.uuid && (group.is_gcep || group.is_vcep || group.is_scvcep)" :key="group.uuid" :group="group" />
+          <tab-item label="Inactivation Request" :visible="group.can_view_inactivation_request">
+            <InactivationRequest v-if="group.uuid && group.can_view_inactivation_request" :key="group.uuid" :group="group" />
           </tab-item>
 
 

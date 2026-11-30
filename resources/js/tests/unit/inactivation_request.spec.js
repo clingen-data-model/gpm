@@ -4,11 +4,13 @@ import InactivationRequest from '@/components/groups/InactivationRequest.vue';
 import { api } from '@/http';
 import SearchSelect from '@/components/forms/SearchSelect.vue';
 import ContactListSelector from '@/components/forms/ContactListSelector.vue';
+import InactivationParentSelect from '@/components/groups/InactivationParentSelect.vue';
+import InactivationTextField from '@/components/groups/InactivationTextField.vue';
 import ModalDialog from '@/components/ModalDialog.vue';
 
 vi.mock('@/http', () => ({ api: { get: vi.fn(), post: vi.fn(), put: vi.fn(), delete: vi.fn() } }));
 const draft = () => ({
-  uuid: 'request', status: 'draft', version: 1, can_edit: true, can_delete: true, documents: [],
+  upload_max_kb: 6144, uuid: 'request', status: 'draft', version: 1, can_edit: true, can_delete: true, documents: [],
   answers: { group_name: 'Test panel', affiliation_id: '123', parent_name: '', request_date: '2026-11-10',
     liaisons: [], transfer_planned: 'yes', receiving_group_id: null,
     receiving_name: '', receiving_liaisons: [], transfer_attestation: false, no_transfer_attestation: false,
@@ -18,13 +20,136 @@ const options = { members: [{ id: 7, member_id: 7, person_id: 17, name: 'Test Li
 const button = (wrapper, text) => wrapper.findAll('button').find(b => b.text() === text);
 async function render(data = draft(), isGcep = true) {
   api.get.mockImplementation(url => Promise.resolve({ data: url.endsWith('/options') ? options : { data, can_start: true } }));
-  const wrapper = mount(InactivationRequest, { props: { group: { uuid: 'group', is_gcep: isGcep } } });
+  const wrapper = mount(InactivationRequest, { props: { group: { uuid: 'group', is_gcep: isGcep } }, global: { stubs: { RichTextEditor: { props: ['modelValue'], template: '<textarea :value="modelValue" @input="$emit(\'update:modelValue\', $event.target.value)" />' } } } });
   await flushPromises();
   return wrapper;
 }
 beforeEach(() => vi.resetAllMocks());
 
 describe('Inactivation request', () => {
+  it('refreshes the compact publication list without losing other edits', async () => {
+    const data = draft();
+    data.answers.publications = [{ publication_id: 'paper', pmid: '123', pmcid: 'PMC123', title: 'Paper', pmc_compliant: 'unknown' }];
+    const wrapper = await render(data);
+    await wrapper.find('input').setValue('Unsaved name');
+    await button(wrapper, 'F. Publications').trigger('click');
+    expect(wrapper.find('table').text()).toContain('PMC123');
+    expect(wrapper.find('table input').exists()).toBe(false);
+    expect(wrapper.find('a').attributes('href')).toBe('/groups/group?tab=publications');
+    await wrapper.find('select').setValue('yes');
+    await wrapper.find('input[type="checkbox"]').setValue(true);
+    api.post.mockImplementation((url, payload) => Promise.resolve({ data: { data: { ...data, version: 2, answers: { ...data.answers, publications: payload.publications, publications_acknowledged: false } } } }));
+    await button(wrapper, 'Refresh publications').trigger('click');
+    await flushPromises();
+    expect(api.post.mock.calls[0][1].publications[0].pmc_compliant).toBe('yes');
+    expect(wrapper.find('select').element.value).toBe('yes');
+    expect(wrapper.find('input[type="checkbox"]').element.checked).toBe(false);
+    await button(wrapper, 'A. Contact information').trigger('click');
+    expect(wrapper.find('input').element.value).toBe('Unsaved name');
+    wrapper.unmount();
+  });
+
+  it('keeps rich text across sections and manual contacts exclusive to section G', async () => {
+    const wrapper = await render();
+    expect(wrapper.findComponent(ContactListSelector).props('allowManual')).toBe(false);
+    await button(wrapper, 'B. Transfer panel').trigger('click');
+    expect(wrapper.findComponent(ContactListSelector).props('allowManual')).toBe(false);
+    await button(wrapper, 'C. Public-facing text').trigger('click');
+    wrapper.findComponent(InactivationTextField).vm.$emit('update:modelValue', '**History**');
+    await button(wrapper, 'D. Notes and recordings').trigger('click');
+    wrapper.findComponent(InactivationTextField).vm.$emit('update:modelValue', '[Notes](https://example.org)');
+    await button(wrapper, 'C. Public-facing text').trigger('click');
+    expect(wrapper.findComponent(InactivationTextField).props('modelValue')).toBe('**History**');
+    await button(wrapper, 'D. Notes and recordings').trigger('click');
+    expect(wrapper.findComponent(InactivationTextField).props('modelValue')).toBe('[Notes](https://example.org)');
+    await button(wrapper, 'G. Additional opportunities').trigger('click');
+    expect(wrapper.findComponent(ContactListSelector).props('allowManual')).toBe(true);
+    await button(wrapper, 'E. Final curation report').trigger('click');
+    expect(wrapper.text()).toContain('maximum 6 MB');
+    wrapper.unmount();
+  });
+
+  it('does not refresh or expose publication editing for submitted snapshots', async () => {
+    const data = draft();
+    data.status = 'submitted'; data.can_edit = false;
+    const wrapper = await render(data);
+    await button(wrapper, 'F. Publications').trigger('click');
+    expect(button(wrapper, 'Refresh publications')).toBeUndefined();
+    expect(wrapper.text()).toContain('No publications are recorded');
+    expect(api.post).not.toHaveBeenCalled();
+    wrapper.unmount();
+  });
+
+  it('renders submitted rich text safely without an editor', () => {
+    const wrapper = mount(InactivationTextField, { props: { disabled: true, label: 'Public text', modelValue: '**History** <script>alert(1)</script>' } });
+    expect(wrapper.find('strong').text()).toBe('History');
+    expect(wrapper.find('script').exists()).toBe(false);
+    expect(wrapper.find('[contenteditable]').exists()).toBe(false);
+    wrapper.unmount();
+  });
+
+  it('preserves chosen parents through save and initializes only on receiver changes', async () => {
+    const data = draft();
+    data.answers.parent_group_id = 30; data.answers.parent_name = 'Chosen CDWG';
+    const wrapper = await render(data);
+    expect(wrapper.findComponent(InactivationParentSelect).props('id')).toBe(30);
+    wrapper.findComponent(InactivationParentSelect).vm.$emit('select', { id: 31, name: 'Other CDWG' });
+    api.put.mockImplementation((url, payload) => Promise.resolve({ data: { data: { ...data, version: 2, answers: payload.answers } } }));
+    await button(wrapper, 'Save draft').trigger('click');
+    await flushPromises();
+    expect(api.put.mock.calls[0][1].answers.parent_group_id).toBe(31);
+    await button(wrapper, 'B. Transfer panel').trigger('click');
+    api.get.mockResolvedValue({ data: options });
+    const selector = wrapper.findAllComponents(SearchSelect).find(s => s.props('placeholder').includes('panels'));
+    selector.vm.$emit('update:modelValue', { ...options.receiving_groups[0], parent_group_id: 40, parent_name: 'SC parent', parent_type: 'sccdwg' });
+    await flushPromises();
+    expect(wrapper.findComponent(InactivationParentSelect).props()).toMatchObject({ id: 40, type: 'sccdwg' });
+    wrapper.findComponent(InactivationParentSelect).vm.$emit('select', { id: 41, name: 'Chosen SC parent' });
+    selector.vm.$emit('update:modelValue', options.receiving_groups[0]);
+    await flushPromises();
+    expect(wrapper.findComponent(InactivationParentSelect).props('id')).toBe(41);
+    wrapper.findAllComponents(SearchSelect).find(s => s.props('placeholder').includes('panels')).vm.$emit('update:modelValue', { id: 10, name: 'Different EP', parent_group_id: null, parent_type: 'cdwg' });
+    await flushPromises();
+    expect(wrapper.findComponent(InactivationParentSelect).props()).toMatchObject({ id: null, type: 'cdwg' });
+    wrapper.unmount();
+  });
+
+  it.each(['cdwg', 'sccdwg'])('filters %s parent choices and locks read-only snapshots', async type => {
+    const parents = [{ id: 1, name: 'CDWG', type: 'cdwg' }, { id: 2, name: 'SC-CDWG', type: 'sccdwg' }];
+    const wrapper = mount(InactivationParentSelect, { props: { id: null, name: null, type, options: parents } });
+    expect(wrapper.findComponent(SearchSelect).props('options')).toEqual(parents.filter(p => p.type === type));
+    expect(wrapper.text()).toContain(`Parent ${type === 'sccdwg' ? 'SC-CDWG' : 'CDWG'} (if applicable)`);
+    await wrapper.setProps({ id: 1, name: 'Snapshot', readonly: true });
+    expect(wrapper.findComponent(SearchSelect).exists()).toBe(false);
+    expect(wrapper.text()).toContain('Snapshot');
+    wrapper.unmount();
+  });
+
+  it('clears a parent with the dropdown X without a duplicate clear button', async () => {
+    const wrapper = mount(InactivationParentSelect, { props: { id: 1, name: 'Parent', options: [{ id: 1, name: 'Parent', type: 'cdwg' }] } });
+    expect(button(wrapper, 'Clear parent selection')).toBeUndefined();
+    await wrapper.find('.remove-btn').trigger('click');
+    expect(wrapper.emitted('select').at(-1)[0]).toBeNull();
+    wrapper.unmount();
+  });
+
+  it('offers only Yes/No for drafts and preserves historical Unknown on submitted forms', async () => {
+    const data = draft();
+    data.answers.publications = [{ publication_id: 'paper', title: 'Paper', pmcid: 'PMC123', pmc_compliant: 'no' }];
+    const wrapper = await render(data);
+    await button(wrapper, 'F. Publications').trigger('click');
+    expect(wrapper.findAll('select option').map(o => o.text())).toEqual(['Yes', 'No']);
+    expect(wrapper.find('select').element.value).toBe('no');
+    wrapper.unmount();
+    data.status = 'submitted'; data.can_edit = false;
+    data.answers.publications[0].pmc_compliant = 'unknown';
+    const readonly = await render(data);
+    await button(readonly, 'F. Publications').trigger('click');
+    expect(readonly.find('table').text()).toContain('Unknown');
+    expect(readonly.find('table select').exists()).toBe(false);
+    readonly.unmount();
+  });
+
   it('starts a draft only when requested and populates a selected liaison', async () => {
     const wrapper = await render(null);
     expect(api.post).not.toHaveBeenCalled();
@@ -33,7 +158,7 @@ describe('Inactivation request', () => {
     await flushPromises();
     expect(wrapper.find('fieldset').attributes()).not.toHaveProperty('disabled');
     expect(button(wrapper, 'Save draft').attributes()).not.toHaveProperty('disabled');
-    wrapper.findComponent(SearchSelect).vm.setSelection(options.members[0]);
+    wrapper.findComponent(ContactListSelector).findComponent(SearchSelect).vm.setSelection(options.members[0]);
     await flushPromises();
     expect(wrapper.find('table').text()).toContain('Test Liaison');
     expect(wrapper.find('table').text()).toContain('Grant Liaison');
@@ -106,7 +231,7 @@ describe('Inactivation request', () => {
     const selector = wrapper.findAllComponents(SearchSelect).find(s => s.props('placeholder').includes('panels'));
     selector.vm.$emit('update:modelValue', options.receiving_groups[0]);
     await flushPromises();
-    expect(wrapper.find('dl').text()).toContain('Receiving CDWG');
+    expect(wrapper.findComponent(InactivationParentSelect).props('name')).toBe('Receiving CDWG');
     expect(wrapper.find('dl').text()).toContain('50049');
     expect(wrapper.find('dl input').exists()).toBe(false);
     expect(wrapper.findComponent(ContactListSelector).props('modelValue')).toHaveLength(1);
@@ -114,7 +239,7 @@ describe('Inactivation request', () => {
     await wrapper.find('select').setValue('no');
     await wrapper.find('select').setValue('yes');
     expect(wrapper.findComponent(ContactListSelector).props('modelValue')).toHaveLength(0);
-    expect(wrapper.find('dl').text()).toContain('Receiving CDWG');
+    expect(wrapper.findComponent(InactivationParentSelect).props('name')).toBe('Receiving CDWG');
     wrapper.unmount();
   });
 

@@ -1,8 +1,16 @@
-import { expect, it, vi } from 'vitest'
+import { beforeEach, expect, it, vi } from 'vitest'
 import { flushPromises } from '@vue/test-utils'
 import AnnualUpdateForm from '@/views/AnnualUpdateForm.vue'
 import { api } from '@/http'
 vi.mock('@/http', () => ({ api: { post: vi.fn(), put: vi.fn() }, isValidationError: () => false }))
+// PublicationManager imports auth helpers. Isolate this method-level test from
+// the application store/domain bootstrap, as the publication component tests do.
+vi.mock('@/auth_utils', () => ({ hasRole: () => false, hasPermission: () => false }))
+// ApplicationSection loads EP requirement definitions through use_application,
+// whose circular domain imports depend on app bootstrap order. These tests call
+// AnnualUpdateForm's real methods directly and do not render section badges.
+vi.mock('@/components/expert_panels/ApplicationSection.vue', () => ({ default: {} }))
+beforeEach(() => vi.resetAllMocks())
 
 it('waits for outstanding saves before posting, then uses server snapshots', async () => {
   let release
@@ -19,6 +27,7 @@ it('waits for outstanding saves before posting, then uses server snapshots', asy
   release()
   await pending
   expect(ctx.save).toHaveBeenCalledOnce()
+  expect(api.post).toHaveBeenCalledExactlyOnceWith('/api/groups/g/expert-panel/annual-updates/1')
   expect(ctx.annualUpdate).toEqual(snapshot)
   expect(ctx.submitting).toBe(false)
 })

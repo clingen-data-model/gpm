@@ -37,6 +37,11 @@ class Publication extends Model
         });
     }
 
+    public function scopeNotSuperseded($query)
+    {
+        return $query->whereNull('published_publication_id');
+    }
+
     public function group()
     {
         return $this->belongsTo(Group::class);

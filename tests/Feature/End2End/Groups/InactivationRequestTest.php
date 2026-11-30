@@ -304,7 +304,7 @@ class InactivationRequestTest extends TestCase
         $this->getJson($this->url)->assertOk()->assertJsonPath('data.answers.liaisons.0.name', 'Legacy manual');
         $this->assertArrayHasKey('liaison', $item->fresh()->answers); // GET does not rewrite stored history.
         $this->putJson($this->url, ['version' => 1, 'answers' => $answers])->assertOk()->assertJsonCount(1, 'data.answers.liaisons');
-        $this->assertSame(2, $item->fresh()->schema_version);
+        $this->assertSame(3, $item->fresh()->schema_version);
         $this->assertArrayNotHasKey('liaison', $item->fresh()->answers);
     }
 
@@ -325,6 +325,7 @@ class InactivationRequestTest extends TestCase
         $answers['liaisons'][] = ['member_id' => $own->id, 'person_id' => 99999, 'name' => 'Spoofed', 'email' => 'wrong@example.org'];
         $answers['receiving_liaisons'][] = ['member_id' => $contact->id, 'name' => 'Wrong', 'email' => 'wrong@example.org'];
         $answers['receiving_name'] = 'Spoofed receiver';
+        $answers['receiving_parent_group_id'] = $parent->id;
         $saved = $this->putJson($this->url, ['version' => 1, 'answers' => $answers])->assertOk()
             ->assertJsonPath('data.answers.receiving_name', $receiver->display_name)
             ->assertJsonPath('data.answers.receiving_affiliation_id', '59999')
@@ -450,4 +451,224 @@ class InactivationRequestTest extends TestCase
         $this->assertDatabaseHas('expert_panel_inactivation_requests', ['id' => $item->id, 'status' => 'draft']);
         $this->assertDatabaseHas('documents', ['id' => $document->id]);
     }
+    #[Test]
+    public function publication_refresh_filters_links_deduplicates_and_preserves_answers(): void
+    {
+        $group = $this->panel->group;
+        $article = $group->publications()->create(['source' => 'pmid', 'identifier' => '101', 'meta' => ['title' => 'Article', 'pmcid' => ['id' => 'PMC101']]]);
+        $duplicate = $group->publications()->create(['source' => 'pmcid', 'identifier' => 'PMC101', 'meta' => ['title' => 'Article']]);
+        $preprint = $group->publications()->create(['source' => 'doi', 'identifier' => '10.1/preprint', 'pub_type' => 'preprint', 'meta' => ['title' => 'Preprint']]);
+        Group::factory()->gcep()->create()->publications()->create(['source' => 'pmid', 'identifier' => '999', 'meta' => ['title' => 'Other EP']]);
+        $data = $this->start();
+        $this->assertCount(2, $data['answers']['publications']);
+        $answers = $data['answers'];
+        $answers['public_text'] = 'Keep this text';
+        $answers['publications'][0]['pmc_compliant'] = 'yes';
+        $answers['publications'][1]['pmc_compliant'] = 'no';
+        $answers['publications_acknowledged'] = true;
+        $this->putJson($this->url, ['version' => 1, 'answers' => $answers])->assertOk();
+        $preprint->forceFill(['published_publication_id' => $article->id])->save();
+        $refresh = $this->postJson($this->url.'/publications/refresh', ['version' => 2] + $answers)->assertOk()
+            ->assertJsonCount(1, 'data.answers.publications')->assertJsonPath('data.answers.publications.0.pmc_compliant', 'yes')
+            ->assertJsonPath('data.answers.publications_acknowledged', false)->assertJsonPath('data.answers.public_text', 'Keep this text')->json('data');
+        $this->assertSame($article->id, $preprint->fresh()->published_publication_id);
+        $this->assertSame(3, $group->publications()->count());
+        $unchanged = $this->postJson($this->url.'/publications/refresh', ['version' => 3, 'publications' => $refresh['answers']['publications'], 'publications_acknowledged' => true])
+            ->assertOk()->assertJsonPath('data.answers.publications_acknowledged', true)->json('data');
+        $preprint->forceFill(['published_publication_id' => null])->save();
+        $this->postJson($this->url.'/publications/refresh', ['version' => 4] + $unchanged['answers'])->assertOk()
+            ->assertJsonCount(2, 'data.answers.publications')->assertJsonPath('data.answers.publications.1.pmc_compliant', 'no')
+            ->assertJsonPath('data.answers.publications_acknowledged', false);
+        $latest = $this->getJson($this->url)->json('data');
+        $article->delete();
+        $this->postJson($this->url.'/publications/refresh', ['version' => 5] + $latest['answers'])->assertOk()
+            ->assertJsonPath('data.answers.publications.0.publication_id', $duplicate->uuid)
+            ->assertJsonPath('data.answers.publications.0.pmc_compliant', 'yes');
+    }
+
+    #[Test]
+    public function submission_rechecks_publications_and_freezes_the_final_snapshot(): void
+    {
+        $data = $this->start();
+        $answers = $this->completeAnswers($data);
+        $this->putJson($this->url, ['version' => 1, 'answers' => $answers])->assertOk();
+        $this->postJson($this->url.'/documents', ['version' => 2, 'file' => UploadedFile::fake()->create('report.pdf', 10, 'application/pdf')])->assertOk();
+        $publication = $this->panel->group->publications()->create(['source' => 'pmid', 'identifier' => '202', 'meta' => ['title' => 'New article']]);
+        $updated = $this->postJson($this->url.'/submit', ['version' => 3])->assertUnprocessable()
+            ->assertJsonPath('data.status', 'draft')->assertJsonPath('data.answers.publications_acknowledged', false)->json('data');
+        $updated['answers']['publications_acknowledged'] = true;
+        $this->putJson($this->url, ['version' => 4, 'answers' => $updated['answers']])->assertOk();
+        $snapshot = $this->postJson($this->url.'/submit', ['version' => 5])->assertOk()->json('data.answers');
+        $publication->update(['meta' => ['title' => 'Changed later']]);
+        $this->postJson($this->url.'/publications/refresh', ['version' => 6] + $snapshot)->assertForbidden();
+        $this->getJson($this->url)->assertOk()->assertJsonPath('data.answers', $snapshot);
+    }
+
+    #[Test]
+    public function nonmember_permissions_do_not_grant_request_or_tab_access(): void
+    {
+        $this->start();
+        $user = $this->setupUserWithPerson();
+        $user->givePermissionTo(['groups-manage', 'ep-applications-manage', 'ep-applications-comment', 'ep-applications-approve']);
+        Sanctum::actingAs($user);
+        $this->getJson($this->url)->assertForbidden();
+        $this->postJson($this->url.'/publications/refresh', ['version' => 1, 'publications' => []])->assertForbidden();
+        $request = request();
+        $data = (new \App\Modules\Group\Http\Resources\GroupResource($this->panel->group))->toArray($request);
+        $this->assertFalse($data['can_view_inactivation_request']);
+        $member = GroupMember::factory()->create(['group_id' => $this->panel->group_id, 'person_id' => $user->person->id]);
+        $this->getJson($this->url)->assertOk()->assertJsonPath('data.can_edit', false);
+        $member->update(['end_date' => now()]);
+        $this->getJson($this->url)->assertForbidden();
+    }
+
+    #[Test]
+    public function rich_text_optional_contacts_and_runtime_upload_limit_survive_saving(): void
+    {
+        $data = $this->start();
+        $answers = $data['answers'];
+        $answers['public_text'] = '**Completed** scope with [details](https://example.org).';
+        $answers['materials_access'] = '- Notes\n- Recordings';
+        $answers['continuing_members'] = [['name' => 'External Contact', 'email' => 'contact@example.org']];
+        $saved = $this->putJson($this->url, ['version' => 1, 'answers' => $answers])->assertOk()->json('data');
+        $this->assertStringContainsString('**Completed**', $saved['answers']['public_text']);
+        $this->getJson($this->url)->assertOk()->assertJsonPath('data.answers', $saved['answers']);
+        $limit = $data['upload_max_kb'];
+        $this->postJson($this->url.'/documents', ['version' => 2, 'file' => UploadedFile::fake()->create('large.pdf', $limit + 1, 'application/pdf')])->assertUnprocessable();
+        $this->postJson($this->url.'/documents', ['version' => 2, 'file' => UploadedFile::fake()->create('allowed.pdf', $limit, 'application/pdf')])->assertOk();
+    }
+
+    #[Test]
+    public function both_parent_fields_use_applicable_relationships_for_every_ep_type(): void
+    {
+        $this->actor->assignRole('super-user');
+        foreach (['gcep' => 'cdwg', 'vcep' => 'cdwg', 'scvcep' => 'sccdwg'] as $type => $parentType) {
+            foreach ([$parentType, 'wg', null] as $assignedType) {
+                $parent = $assignedType ? Group::factory()->create(['group_type_id' => config("groups.types.$assignedType.id")]) : null;
+                $expected = $assignedType === $parentType ? $parent->display_name : null;
+                $attributes = ['group_type_id' => config("groups.types.$type.id"), 'parent_id' => $parent?->id, 'group_status_id' => config('groups.statuses.active.id')];
+                $group = Group::factory()->create($attributes);
+                $receiver = Group::factory()->create($attributes);
+                $url = '/api/groups/'.$group->uuid.'/inactivation-request';
+                $data = $this->postJson($url)->assertSuccessful()->assertJsonPath('data.answers.parent_name', $expected)
+                    ->assertJsonPath('data.answers.parent_group_id', $assignedType === $parentType ? $parent->id : null)->json('data');
+                $receivers = $this->getJson($url.'/options')->assertOk()->json('receiving_groups');
+                $option = collect($receivers)->firstWhere('id', $receiver->id);
+                $this->assertSame($expected, $option['parent_name']);
+                $this->assertSame($parentType, $option['parent_type']);
+                $this->assertSame($assignedType === $parentType ? $parent->id : null, $option['parent_group_id']);
+                $answers = $data['answers'];
+                $answers['parent_name'] = 'Forged parent';
+                $answers['receiving_parent_name'] = 'Forged receiving parent';
+                $answers['receiving_group_id'] = $receiver->id;
+                $answers['receiving_parent_group_id'] = $assignedType === $parentType ? $parent->id : null;
+                $answers['transfer_planned'] = 'yes';
+                $answers['materials_access'] = 'Keep these draft notes.';
+                $this->putJson($url, ['version' => 1, 'answers' => $answers])->assertOk()
+                    ->assertJsonPath('data.answers.parent_name', $expected)
+                    ->assertJsonPath('data.answers.receiving_parent_name', $expected)
+                    ->assertJsonPath('data.answers.materials_access', 'Keep these draft notes.');
+                $stored = ExpertPanelInactivationRequest::where('group_id', $group->id)->first()->answers;
+                $this->assertSame($expected, $stored['parent_name']);
+                $this->assertSame($expected, $stored['receiving_parent_name']);
+                $this->assertSame($parent?->id, $group->fresh()->parent_id);
+                $this->assertSame($parent?->id, $receiver->fresh()->parent_id);
+            }
+        }
+    }
+
+    #[Test]
+    public function legacy_parent_names_are_preserved_without_rewriting_drafts_or_submitted_snapshots(): void
+    {
+        $data = $this->start();
+        $receiver = Group::factory()->gcep()->create();
+        $item = ExpertPanelInactivationRequest::first();
+        $answers = array_replace($data['answers'], ['parent_name' => 'Old parent', 'receiving_parent_name' => 'Old receiver parent', 'receiving_group_id' => $receiver->id, 'materials_access' => 'Existing notes']);
+        $item->update(['answers' => $answers]);
+        $parent = Group::factory()->cdwg()->create();
+        $this->panel->group->update(['parent_id' => $parent->id]);
+        $receiver->update(['parent_id' => $parent->id]);
+        $this->getJson($this->url)->assertOk()->assertJsonPath('data.answers.parent_name', 'Old parent')
+            ->assertJsonPath('data.answers.receiving_parent_name', 'Old receiver parent')
+            ->assertJsonPath('data.answers.materials_access', 'Existing notes');
+        $this->assertSame($answers, $item->fresh()->answers);
+        foreach (['submitted', 'approved'] as $status) {
+            $item->update(['status' => $status]);
+            $this->getJson($this->url)->assertOk()->assertJsonPath('data.answers', $answers);
+        }
+    }
+
+    #[Test]
+    public function parent_choices_persist_validate_types_and_never_change_group_relationships(): void
+    {
+        $this->actor->assignRole('super-user');
+        foreach (['gcep' => 'cdwg', 'vcep' => 'cdwg', 'scvcep' => 'sccdwg'] as $type => $parentType) {
+            $original = Group::factory()->create(['group_type_id' => config("groups.types.$parentType.id")]);
+            $chosen = Group::factory()->create(['group_type_id' => $original->group_type_id]);
+            $wrong = Group::factory()->create(['group_type_id' => config('groups.types.'.($parentType === 'cdwg' ? 'sccdwg' : 'cdwg').'.id')]);
+            $attrs = ['group_type_id' => config("groups.types.$type.id"), 'parent_id' => $original->id, 'group_status_id' => config('groups.statuses.active.id')];
+            $group = Group::factory()->create($attrs);
+            $receiver = Group::factory()->create($attrs);
+            $url = '/api/groups/'.$group->uuid.'/inactivation-request';
+            $answers = $this->postJson($url)->assertSuccessful()->assertJsonPath('data.answers.parent_group_id', $original->id)->json('data.answers');
+            $answers['parent_group_id'] = $chosen->id;
+            $answers['parent_name'] = 'Spoofed';
+            $answers['transfer_planned'] = 'yes';
+            $answers['receiving_group_id'] = $receiver->id;
+            $answers['receiving_parent_group_id'] = $chosen->id;
+            $saved = $this->putJson($url, ['version' => 1, 'answers' => $answers])->assertOk()
+                ->assertJsonPath('data.answers.parent_name', $chosen->display_name)
+                ->assertJsonPath('data.answers.receiving_parent_name', $chosen->display_name)->json('data.answers');
+            $this->getJson($url)->assertOk()->assertJsonPath('data.answers', $saved);
+            $this->assertSame($original->id, $group->fresh()->parent_id);
+            $this->assertSame($original->id, $receiver->fresh()->parent_id);
+            $invalid = array_replace($saved, ['parent_group_id' => $wrong->id, 'receiving_parent_group_id' => $wrong->id]);
+            $this->putJson($url, ['version' => 2, 'answers' => $invalid])->assertUnprocessable()->assertJsonValidationErrors(['parent_group_id', 'receiving_parent_group_id']);
+            $saved['parent_group_id'] = null;
+            $saved['receiving_parent_group_id'] = null;
+            $this->putJson($url, ['version' => 2, 'answers' => $saved])->assertOk()->assertJsonPath('data.answers.parent_name', null)->assertJsonPath('data.answers.receiving_parent_name', null);
+            $this->getJson($url)->assertOk()->assertJsonPath('data.answers.parent_group_id', null)->assertJsonPath('data.answers.receiving_parent_group_id', null);
+        }
+    }
+
+    #[Test]
+    public function pmc_defaults_preserve_overrides_and_legacy_submitted_snapshots(): void
+    {
+        $cases = [
+            ['pmcid', 'PMC123', [], 'yes'],
+            ['pmid', '124', ['pmcid' => ['id' => 'PMC124']], 'yes'],
+            ['pmid', '125', ['ids' => ['pmcid' => 'https://www.ncbi.nlm.nih.gov/pmc/articles/PMC125/']], 'yes'],
+            ['pmid', '126', ['ids' => ['pmcid' => 'PMC126']], 'yes'],
+            ['pmid', '127', ['ids' => ['pmcid' => 'not-a-pmcid']], 'no'],
+            ['pmid', '128', [], 'no'],
+        ];
+        $records = [];
+        foreach ($cases as [$source, $identifier, $meta]) $records[] = $this->panel->group->publications()->create(compact('source', 'identifier', 'meta'));
+        $data = $this->start();
+        $this->assertSame(array_column($cases, 3), array_column($data['answers']['publications'], 'pmc_compliant'));
+        $answers = $data['answers'];
+        $answers['publications'][0]['pmc_compliant'] = 'no';
+        $answers['publications'][5]['pmc_compliant'] = 'yes';
+        $answers['publications_acknowledged'] = true;
+        $saved = $this->putJson($this->url, ['version' => 1, 'answers' => $answers])->assertOk()->json('data.answers');
+        $this->postJson($this->url.'/publications/refresh', ['version' => 2] + $saved)->assertOk()
+            ->assertJsonPath('data.answers.publications.0.pmc_compliant', 'no')
+            ->assertJsonPath('data.answers.publications.5.pmc_compliant', 'yes')
+            ->assertJsonPath('data.answers.publications_acknowledged', true);
+        $this->getJson($this->url)->assertOk()->assertJsonPath('data.answers', $saved);
+        $item = ExpertPanelInactivationRequest::first();
+        $legacy = $saved;
+        $legacy['publications'][0]['pmc_compliant'] = 'unknown';
+        $legacy['publications'][4]['pmc_compliant'] = 'unknown';
+        $item->update(['answers' => $legacy]);
+        $this->getJson($this->url)->assertOk()->assertJsonPath('data.answers.publications.0.pmc_compliant', 'yes')
+            ->assertJsonPath('data.answers.publications.4.pmc_compliant', 'no')->assertJsonPath('data.answers.publications_acknowledged', true);
+        $this->assertSame($legacy, $item->fresh()->answers);
+        $normalized = $this->putJson($this->url, ['version' => 3, 'answers' => $legacy])->assertOk()->json('data.answers');
+        $this->assertSame('yes', $normalized['publications'][0]['pmc_compliant']);
+        $item->refresh()->update(['status' => 'submitted', 'answers' => $legacy]);
+        $this->getJson($this->url)->assertOk()->assertJsonPath('data.answers', $legacy);
+        foreach ($records as $index => $record) $this->assertSame($cases[$index][2], $record->fresh()->meta);
+    }
+
 }

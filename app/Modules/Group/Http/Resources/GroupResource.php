@@ -29,6 +29,7 @@ class GroupResource extends JsonResource
         // This next bit was weird, too, since it loaded "members" data as "coordinators".
         $data['coordinators'] = $this->whenLoaded('coordinators', fn() => MemberResource::collection($this->coordinators));
         $data['visibility'] = $this->whenLoaded('groupVisibility', fn() => new GroupVisibilityResource($this->groupVisibility));
+        $data['can_view_inactivation_request'] = $request->user()?->can('viewGroup', [\App\Modules\Group\Models\ExpertPanelInactivationRequest::class, $this->resource]) ?? false;
         $data['is_ep'] = $this->isEp;
         $data['is_vcep'] = $this->isVcep;
         $data['is_gcep'] = $this->isGcep;

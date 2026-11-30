@@ -25,7 +25,7 @@ class AnnualUpdateSubmit
             $this->makeDataValidator($annualReview)->validate();
             $data = $annualReview->data ?? [];
             $publications = Publication::where('group_id', $annualReview->expertPanel->group_id)
-                ->whereNull('published_publication_id')->with('preprint')
+                ->notSuperseded()->with('preprint')
                 ->orderByDesc('published_at')->orderByDesc('id')->lockForUpdate()->get();
             $data['publications'] = $publications->map->toAnnualUpdatePayload()->all();
             $annualReview->update(['data' => $data, 'completed_at' => Carbon::now()]);

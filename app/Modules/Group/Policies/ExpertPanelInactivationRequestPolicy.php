@@ -11,7 +11,6 @@ class ExpertPanelInactivationRequestPolicy
     {
         return ExpertPanelInactivationRequest::eligible($group) && (
             $user->hasAnyRole(['super-user', 'super-admin'])
-            || $user->hasAnyPermission(['groups-manage', 'ep-applications-manage', 'ep-applications-comment', 'ep-applications-approve'])
             || ($user->person && $group->memberIsActive($user->person->id))
         );
     }

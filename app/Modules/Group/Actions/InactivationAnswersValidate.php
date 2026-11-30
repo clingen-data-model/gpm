@@ -20,13 +20,32 @@ class InactivationAnswersValidate
         if (is_array($answers['continuing_members'] ?? null)) $answers['continuing_members'] = $contacts->synchronize($group, $answers['continuing_members']);
         $receiverId = $answers['receiving_group_id'] ?? null;
         $receiver = is_scalar($receiverId) && $receiverId ? Group::find($receiverId) : null;
+        // Defaults apply only on a receiver change, never on reopening/saving a choice.
+        if ($receiver && ($previous['receiving_group_id'] ?? null) != $receiver->id && !array_key_exists('receiving_parent_group_id', $answers)) {
+            $answers['receiving_parent_group_id'] = InactivationParent::id($receiver);
+        }
+        if ($receiver) $answers['receiving_parent_type'] = $receiver->is_scvcep ? 'sccdwg' : 'cdwg';
+        $parentRules = [];
+        foreach (['parent_group_id' => [$group, 'parent_name'], 'receiving_parent_group_id' => [$receiver, 'receiving_parent_name']] as $field => [$panel, $name]) {
+            $parentRules[$field] = ['nullable', 'integer', Rule::exists('groups', 'id')->where('group_type_id', $panel ? InactivationParent::typeId($panel) : 0)->whereNull('deleted_at')];
+            if (!array_key_exists($field, $answers) && array_key_exists($field, $previous) && ($field === 'parent_group_id' || ($previous['receiving_group_id'] ?? null) == $receiverId)) {
+                $answers[$field] = $previous[$field];
+            }
+            if (array_key_exists($field, $answers)) {
+                $id = $answers[$field];
+                $answers[$name] = is_scalar($id) && $id ? Group::find($id)?->display_name : null;
+            } elseif (array_key_exists($name, $previous)) {
+                // Retain legacy name-only snapshots until the user explicitly selects/clears.
+                $answers[$name] = $previous[$name];
+            }
+        }
         if ($transfer && $receiver) {
             $answers['receiving_name'] = $receiver->display_name;
             $answers['receiving_affiliation_id'] = (string) $receiver->affiliation_id;
-            $answers['receiving_parent_name'] = $receiver->parent?->display_name;
             if (is_array($answers['receiving_liaisons'] ?? null)) $answers['receiving_liaisons'] = $contacts->synchronize($receiver, $answers['receiving_liaisons']);
         }
-        $rules = [
+        $rules = $parentRules + [
+            'receiving_parent_type' => ['nullable', Rule::in(['cdwg', 'sccdwg'])],
             'group_name' => [$required, 'string', 'max:255'],
             'affiliation_id' => [$submit && !$group->is_gcep ? 'required' : 'nullable', 'string', 'max:255'],
             'parent_name' => ['nullable', 'string', 'max:255'],
@@ -48,12 +67,14 @@ class InactivationAnswersValidate
             'public_text' => [$required, 'string', 'max:15000'],
             'materials_access' => ['nullable', 'string', 'max:15000'],
             'publications' => ['present', 'array', 'max:300'],
-            'publications.*' => ['array:publication_id,pmid,pmcid,title,pmc_compliant'],
+            'publications.*' => ['array:publication_id,publication_ids,pmid,pmcid,title,pmc_compliant'],
+            'publications.*.publication_ids' => ['nullable', 'array'],
+            'publications.*.publication_ids.*' => ['string'],
             'publications.*.publication_id' => ['nullable', 'string', 'max:255'],
             'publications.*.pmid' => ['nullable', 'string', 'max:255'],
             'publications.*.pmcid' => ['nullable', 'string', 'max:255'],
             'publications.*.title' => ['nullable', 'string', 'max:2000'],
-            'publications.*.pmc_compliant' => ['required', Rule::in(['yes', 'no', 'unknown'])],
+            'publications.*.pmc_compliant' => ['required', Rule::in(['yes', 'no'])],
             'publications_acknowledged' => $submit ? ['accepted'] : ['nullable', 'boolean'],
             'legacy_publications' => ['nullable', 'array'],
             'continuing_members' => ['present', 'array', 'max:300'],

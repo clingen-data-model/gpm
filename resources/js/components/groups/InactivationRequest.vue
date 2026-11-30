@@ -5,6 +5,7 @@ import { api } from '@/http';
 import ContactListSelector from '@/components/forms/ContactListSelector.vue';
 import SearchSelect from '@/components/forms/SearchSelect.vue';
 import ModalDialog from '@/components/ModalDialog.vue';
+import InactivationParentSelect from '@/components/groups/InactivationParentSelect.vue';
 import InactivationTextField from '@/components/groups/InactivationTextField.vue';
 
 const props = defineProps({ group: { type: Object, required: true } });
@@ -43,7 +44,7 @@ function receive(data, replaceAnswers = true) {
     }
     delete answers.value.liaison;
     answers.value.continuing_members = (answers.value.continuing_members || []).map(contact => ({ ...contact, name: contact.name || `${contact.first_name || ''} ${contact.last_name || ''}`.trim() }));
-    answers.value.publications = (answers.value.publications || []).map(publication => ({ ...publication, pmc_compliant: publication.pmc_compliant || 'unknown' }));
+    answers.value.publications = answers.value.publications || [];
     answers.value.publications_acknowledged = answers.value.publications_acknowledged || false;
   }
 }
@@ -113,6 +114,8 @@ async function selectReceiver(receiver) {
   answers.value.receiving_name = receiver?.name || '';
   answers.value.receiving_affiliation_id = receiver?.affiliation_id || '';
   answers.value.receiving_parent_name = receiver?.parent_name || '';
+  answers.value.receiving_parent_group_id = receiver?.parent_group_id || null;
+  answers.value.receiving_parent_type = receiver?.parent_type || 'cdwg';
   answers.value.receiving_liaisons = [];
   answers.value.transfer_attestation = false;
   options.value.receiving_members = [];
@@ -192,7 +195,7 @@ watch(() => props.group.uuid, uuid => { if (uuid) load(); }, { immediate: true }
         <template v-if="step === 0">
           <label>Expert Panel affiliation name<input v-model="answers.group_name"></label>
           <label>Affiliation ID<input v-model="answers.affiliation_id"></label>
-          <label>Parent CDWG (if applicable)<input v-model="answers.parent_name"></label>
+          <InactivationParentSelect :id="answers.parent_group_id" :name="answers.parent_name" :type="group.is_scvcep ? 'sccdwg' : 'cdwg'" :options="options.parent_groups" :readonly="!item.can_edit" :disabled="!editable" @select="parent => { answers.parent_group_id = parent?.id || null; answers.parent_name = parent?.name || null; }" />
           <p>The liaison is a current or former member willing to respond to future ClinGen communications on behalf of this panel.</p>
           <ContactListSelector v-model="answers.liaisons" :members="options.members" :disabled="!editable" label="EP liaisons" />
           <label>Date of request<input v-model="answers.request_date" type="date"></label>
@@ -228,10 +231,8 @@ watch(() => props.group.uuid, uuid => { if (uuid) load(); }, { immediate: true }
               <dt class="font-medium">
                 Receiving affiliation ID
               </dt><dd>{{ answers.receiving_affiliation_id || '—' }}</dd>
-              <dt class="font-medium">
-                Receiving parent CDWG
-              </dt><dd>{{ answers.receiving_parent_name || '—' }}</dd>
             </dl>
+            <InactivationParentSelect :id="answers.receiving_parent_group_id" :name="answers.receiving_parent_name" :type="answers.receiving_parent_type || selectedReceiver?.parent_type || 'cdwg'" :options="options.parent_groups" :readonly="!item.can_edit" :disabled="!editable || !answers.receiving_group_id" @select="parent => { answers.receiving_parent_group_id = parent?.id || null; answers.receiving_parent_name = parent?.name || null; }" />
             <ContactListSelector v-model="answers.receiving_liaisons" :members="options.receiving_members" :disabled="!editable" label="Receiving EP liaisons" />
             <label v-if="!isGcep">Date of transfer discussion<input v-model="answers.transfer_discussion_date" type="date"></label>
             <label class="check"><input v-model="answers.transfer_attestation" type="checkbox">I attest that we have discussed transfer plans with the receiving panel and notified the appropriate CDWG.</label>
@@ -262,7 +263,7 @@ watch(() => props.group.uuid, uuid => { if (uuid) load(); }, { immediate: true }
           </template>
         </template>
         <template v-if="step === 5">
-          <p>All publications recorded for this group are included below. Review PMC compliance for each publication; a PMCID alone does not establish compliance.</p>
+          <p>All publications recorded for this group are included below. Review PMC compliance for each publication. Yes/No defaults are inferred from PMCID identifiers, not verified compliance; correct them as needed.</p>
           <p v-if="item.status === 'draft'">Missing a publication? Add it in the <a :href="publicationsUrl" target="_blank" rel="noopener" class="underline">group's Publications tab</a>, then refresh this list.</p>
           <button v-if="item.can_edit" type="button" class="btn btn-xs" @click="refreshPublications">Refresh publications</button>
           <div v-if="answers.publications.length" class="overflow-x-auto">
@@ -271,7 +272,7 @@ watch(() => props.group.uuid, uuid => { if (uuid) load(); }, { immediate: true }
               <tbody>
                 <tr v-for="(publication, index) in answers.publications" :key="publication.publication_id || index" class="border-t">
                   <td>{{ publication.pmid || '?' }}</td><td>{{ publication.title }}</td><td>{{ publication.pmcid || '?' }}</td>
-                  <td><select v-model="publication.pmc_compliant" :aria-label="`PMC compliance for ${publication.title}`"><option value="yes">Yes</option><option value="no">No</option><option value="unknown">Unknown</option></select></td>
+                  <td><span v-if="!item.can_edit">{{ publication.pmc_compliant === 'yes' ? 'Yes' : publication.pmc_compliant === 'no' ? 'No' : 'Unknown' }}</span><select v-else v-model="publication.pmc_compliant" :aria-label="`PMC compliance for ${publication.title}`"><option value="yes">Yes</option><option value="no">No</option></select></td>
                 </tr>
               </tbody>
             </table>

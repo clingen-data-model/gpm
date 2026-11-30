@@ -19,7 +19,7 @@ class GroupPublicationsController extends Controller
             ? $group->publications()->findOrFail($data['publication_id']) : null;
         $query = trim($data['query'] ?? '');
         $candidates = $group->publications()->with('group:id,uuid,name')
-            ->whereNull('published_publication_id')->whereDoesntHave('preprint');
+            ->notSuperseded()->whereDoesntHave('preprint');
         if ($current) $candidates->where('id', '!=', $current->id);
         if ($query !== '') {
             $candidates->where(function ($q) use ($query) {
@@ -47,10 +47,10 @@ class GroupPublicationsController extends Controller
         if($end = $request->query('end')) { $q->whereDate('published_at', '<=', $end); }
 
         if ($request->boolean('shape_exchange')) { // For Annual Updates
-            return $q->whereNull('published_publication_id')->get()->map->toAnnualUpdatePayload();
+            return $q->notSuperseded()->get()->map->toAnnualUpdatePayload();
         }
         // Default group list hides superseded preprints but retains reported articles.
-        if (!$request->boolean('include_linked')) $q->whereNull('published_publication_id');
+        if (!$request->boolean('include_linked')) $q->notSuperseded();
         return $q->get();
     }
 }

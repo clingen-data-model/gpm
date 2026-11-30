@@ -26,7 +26,7 @@ class InactivationContacts
             'member_id' => $member->id, 'person_id' => $member->person_id,
             'name' => $member->person->name, 'email' => $member->person->email,
             'role' => $member->roles->map(fn ($role) => $role->display_name
-                ?: config('groups.roles.'.$role->name.'.display_name', $role->name))->implode(', '),
+                ?: config('groups.roles.'.$role->name.'.display_name', $role->name))->implode(', ') ?: null,
         ];
     }
 
