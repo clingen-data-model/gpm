@@ -42,6 +42,64 @@ class InactivationRequestTest extends TestCase
             ->assertJsonPath('data.status', 'draft')->assertJsonPath('data.can_edit', true)->json('data');
     }
 
+    #[Test]
+    public function report_upload_uses_request_ownership_and_preserves_existing_files_on_failure(): void
+    {
+        $this->postJson($this->url.'/documents', ['version' => 1, 'file' => UploadedFile::fake()->create('report.pdf', 10, 'application/pdf')])->assertNotFound();
+        $this->start();
+        $this->postJson($this->url.'/documents', ['version' => 1, 'file' => new \stdClass()])->assertUnprocessable()->assertJsonValidationErrors('file');
+        $this->postJson($this->url.'/documents', ['version' => 1, 'file' => UploadedFile::fake()->create('report.pdf', 10, 'application/pdf')])->assertOk();
+        $item = ExpertPanelInactivationRequest::first();
+        $document = $item->documents()->first();
+        $this->assertTrue($document->owner->is($item));
+        $this->assertSame(0, $this->panel->group->documents()->count());
+        $this->get($document->download_url)->assertOk();
+        $this->postJson($this->url.'/documents', ['version' => 2, 'file' => UploadedFile::fake()->create('image.png', 10, 'image/png')])->assertUnprocessable()->assertJsonValidationErrors('file');
+        $this->postJson($this->url.'/documents', ['version' => 2, 'file' => UploadedFile::fake()->create('large.pdf', \App\Modules\Group\Actions\InactivationUploadLimit::kilobytes() + 1, 'application/pdf')])->assertUnprocessable()->assertJsonValidationErrors('file');
+        Storage::disk('local')->assertExists($document->storage_path);
+        $disk = Storage::disk('local');
+        // A storage write failure must not delete any previously uploaded report.
+        Storage::shouldReceive('disk')->with('local')->andReturn($failedDisk = \Mockery::mock(\Illuminate\Filesystem\FilesystemAdapter::class));
+        $failedDisk->shouldReceive('putFile')->once()->andThrow(new \RuntimeException('Private storage path details'));
+        $this->postJson($this->url.'/documents', ['version' => 2, 'file' => UploadedFile::fake()->create('next.pdf', 10, 'application/pdf')])
+            ->assertStatus(500)->assertExactJson(['message' => 'The server was unable to store the report. Please try again.']);
+        $this->assertSame(2, $item->fresh()->version);
+        $this->assertSame(1, $item->documents()->count());
+        $disk->assertExists($document->storage_path);
+    }
+
+    #[Test]
+    public function report_upload_respects_editable_states_and_coordinator_admin_permissions(): void
+    {
+        $this->start();
+        $item = ExpertPanelInactivationRequest::first();
+        foreach (['draft', 'revision_requested'] as $status) {
+            $item->update(['status' => $status]);
+            foreach (['coordinator', 'super-user', 'super-admin'] as $role) {
+                $user = $this->actor;
+                if ($role !== 'coordinator') { $user = $this->setupUserWithPerson(); $user->assignRole($role); }
+                Sanctum::actingAs($user);
+                $this->postJson($this->url.'/documents', ['version' => $item->fresh()->version, 'file' => UploadedFile::fake()->create('report.txt', 1, 'text/plain')])->assertOk();
+            }
+        }
+        $member = $this->setupUserWithPerson();
+        GroupMember::factory()->create(['group_id' => $item->group_id, 'person_id' => $member->person->id]);
+        $document = $item->documents()->first();
+        Sanctum::actingAs($member);
+        $this->get($document->download_url)->assertOk();
+        $this->postJson($this->url.'/documents', ['version' => $item->fresh()->version, 'file' => UploadedFile::fake()->create('report.pdf', 1, 'application/pdf')])->assertForbidden();
+        Sanctum::actingAs($this->setupUserWithPerson());
+        $this->get($document->download_url)->assertForbidden();
+        $this->postJson($this->url.'/documents', ['version' => $item->fresh()->version, 'file' => UploadedFile::fake()->create('report.pdf', 1, 'application/pdf')])->assertForbidden();
+        $this->actor->assignRole('super-admin');
+        Sanctum::actingAs($this->actor);
+        foreach (['submitted', 'pending_oc_review', 'approved'] as $status) {
+            $item->update(['status' => $status]);
+            $this->postJson($this->url.'/documents', ['version' => $item->fresh()->version, 'file' => UploadedFile::fake()->create('report.pdf', 1, 'application/pdf')])->assertForbidden();
+        }
+        $this->assertSame(6, $item->documents()->count());
+    }
+
     private function completeAnswers(array $data): array
     {
         $receiver = Group::factory()->create(['group_type_id' => config('groups.types.gcep.id'), 'group_status_id' => config('groups.statuses.active.id')]);

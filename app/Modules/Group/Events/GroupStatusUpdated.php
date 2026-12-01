@@ -16,6 +16,13 @@ class GroupStatusUpdated extends GroupEvent
     {
     }
 
+    public function shouldPublish(): bool
+    {
+        // Final inactivation decisions must reach DX even for an EP without definition approval.
+        return ((int) $this->newStatus->id === (int) config('groups.statuses.inactive.id')
+            && $this->group->inactivationRequest()->where('status', 'approved')->exists()) || parent::shouldPublish();
+    }
+
     public function getLogEntry(): string
     {
         return 'Status updated from "' . $this->oldStatus->name . '" to "' . $this->newStatus->name . '"';

@@ -130,6 +130,6 @@ class GroupAttributesUpdate
 
     public function asListener(ApplicationCompleted $event)
     {
-        $this->handle($event->application->group, ['group_status_id' => config('groups.statuses.active.id')]);
+        app(GroupStatusUpdate::class)->activateAfterApplication($event->application->group);
     }
 }

@@ -3,6 +3,7 @@ namespace App\Modules\Group\Actions;
 
 use App\Modules\Group\Models\Group;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
 use Lorisleiva\Actions\ActionRequest;
 use App\Modules\Group\Models\GroupStatus;
 use Lorisleiva\Actions\Concerns\AsListener;
@@ -26,6 +27,7 @@ class GroupStatusUpdate
 
         $group->update(['group_status_id' => $groupStatus->id]);
 
+        $group->setRelation('status', $groupStatus)->setRelation('groupStatus', $groupStatus);
         event(new GroupStatusUpdated($group, $groupStatus, $oldStatus));
 
         return $group;
@@ -33,8 +35,17 @@ class GroupStatusUpdate
 
     public function asListener(ApplicationCompleted $event)
     {
-        $activeStatus = GroupStatus::find(config('groups.statuses.active.id'));
-        $this->handle($event->application->group, $activeStatus);
+        $this->activateAfterApplication($event->application->group);
+    }
+
+    public function activateAfterApplication(Group $group): void
+    {
+        DB::transaction(function () use ($group) {
+            // Same lock order as inactivation approval; stale application models cannot reactivate it.
+            $group = Group::whereKey($group->id)->lockForUpdate()->firstOrFail();
+            if ($group->inactivationRequest()->where('status', 'approved')->exists()) return;
+            $this->handle($group, GroupStatus::findOrFail(config('groups.statuses.active.id')));
+        });
     }
 
     public function asController(ActionRequest $request, Group $group)

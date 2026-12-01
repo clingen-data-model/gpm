@@ -6,9 +6,11 @@ import ContactListSelector from '@/components/forms/ContactListSelector.vue';
 import SearchSelect from '@/components/forms/SearchSelect.vue';
 import ModalDialog from '@/components/ModalDialog.vue';
 import InactivationParentSelect from '@/components/groups/InactivationParentSelect.vue';
+import InactivationReviewPanel from '@/components/groups/InactivationReviewPanel.vue';
 import InactivationTextField from '@/components/groups/InactivationTextField.vue';
 
 const props = defineProps({ group: { type: Object, required: true } });
+const emit = defineEmits(['approved']);
 const item = ref(null);
 const answers = ref({});
 const options = ref({ members: [], receiving_groups: [], receiving_members: [] });
@@ -93,6 +95,12 @@ async function load() {
     }
   } catch (error) { failure(error); } finally { loading.value = false; }
 }
+const review = payload => run(async () => {
+  receive((await api.post(`${base.value}/review`, { version: item.value.version, ...payload })).data.data);
+  if (item.value.can_edit) await loadOptions();
+  message.value = item.value.status === 'approved' ? 'Request approved. The Expert Panel is now inactive.' : 'Review decision saved.';
+  if (item.value.status === 'approved') emit('approved');
+});
 const start = () => run(async () => {
   receive((await api.post(base.value)).data.data);
   await loadOptions();
@@ -130,11 +138,31 @@ async function selectReceiver(receiver) {
 }
 const upload = () => run(async () => {
   const file = fileInput.value?.files[0];
-  if (!file) return;
+  if (!file) { errors.value = { file: ['Select a final curation report to upload.'] }; return; }
+  if (item.value.upload_max_kb && file.size > item.value.upload_max_kb * 1024) {
+    errors.value = { file: [`The report exceeds the permitted size of ${uploadLimit.value}.`] };
+    return;
+  }
   const data = new FormData();
   data.append('file', file);
   data.append('version', item.value.version);
-  receive((await api.post(`${base.value}/documents`, data)).data.data, false);
+  try {
+    receive((await api.post(`${base.value}/documents`, data, { headers: { 'Content-Type': 'multipart/form-data' } })).data.data, false);
+  } catch (error) {
+    const status = error.response?.status;
+    const messages = {
+      401: 'Your session has expired. Sign in again before uploading.',
+      419: 'Your session has expired. Reload the page before uploading.',
+      403: 'Permission denied. You cannot upload reports to this request in its current state.',
+      409: 'This request changed. Reload it before uploading the report.',
+      413: `The report exceeds the server upload limit (this form allows up to ${uploadLimit.value}).`,
+      422: 'The report could not be accepted. Check its size and file type.',
+    };
+    errors.value = status === 422 && error.response?.data?.errors
+      ? error.response.data.errors
+      : { file: [messages[status] || (status >= 500 ? 'The server was unable to store the report. Please try again.' : 'Upload failed. Check your connection and try again.')] };
+    return;
+  }
   fileInput.value.value = '';
   message.value = 'Report uploaded. Save any other form changes separately.';
 });
@@ -182,6 +210,10 @@ watch(() => props.group.uuid, uuid => { if (uuid) load(); }, { immediate: true }
     </template>
     <template v-if="item">
       <p><strong>Status: {{ statusLabel }}</strong><span v-if="item.submitted_at"> · Submitted {{ new Date(item.submitted_at).toLocaleDateString() }}</span></p>
+      <p v-if="item.submitter">Submitted by {{ item.submitter.name }}</p>
+      <p v-if="item.approved_at">Approved by {{ item.approver?.name || 'Reviewer' }} on {{ new Date(item.approved_at).toLocaleDateString() }}.</p>
+      <p v-if="item.status === 'revision_requested'" class="p-3 bg-yellow-50 rounded">Revisions requested. Resubmission will return to {{ item.review_stage === 'oc' ? 'OC Chairs' : 'Core Group' }} review.</p>
+      <InactivationReviewPanel v-if="item.status !== 'draft' || item.history?.length" :request="item" :busy="busy" :errors="errors" @review="review" />
       <p v-if="!item.can_edit" class="p-3 bg-gray-100 rounded">
         This request is read-only.
       </p>
@@ -193,8 +225,8 @@ watch(() => props.group.uuid, uuid => { if (uuid) load(); }, { immediate: true }
       <h3>{{ sections[step] }}</h3>
       <fieldset :disabled="!editable" class="space-y-3">
         <template v-if="step === 0">
-          <label>Expert Panel affiliation name<input v-model="answers.group_name"></label>
-          <label>Affiliation ID<input v-model="answers.affiliation_id"></label>
+          <label>Expert Panel affiliation name<input readonly v-model="answers.group_name"></label>
+          <label>Affiliation ID<input readonly v-model="answers.affiliation_id"></label>
           <InactivationParentSelect :id="answers.parent_group_id" :name="answers.parent_name" :type="group.is_scvcep ? 'sccdwg' : 'cdwg'" :options="options.parent_groups" :readonly="!item.can_edit" :disabled="!editable" @select="parent => { answers.parent_group_id = parent?.id || null; answers.parent_name = parent?.name || null; }" />
           <p>The liaison is a current or former member willing to respond to future ClinGen communications on behalf of this panel.</p>
           <ContactListSelector v-model="answers.liaisons" :members="options.members" :disabled="!editable" label="EP liaisons" />
@@ -264,7 +296,7 @@ watch(() => props.group.uuid, uuid => { if (uuid) load(); }, { immediate: true }
         </template>
         <template v-if="step === 5">
           <p>All publications recorded for this group are included below. Review PMC compliance for each publication. Yes/No defaults are inferred from PMCID identifiers, not verified compliance; correct them as needed.</p>
-          <p v-if="item.status === 'draft'">Missing a publication? Add it in the <a :href="publicationsUrl" target="_blank" rel="noopener" class="underline">group's Publications tab</a>, then refresh this list.</p>
+          <p v-if="item.can_edit">Missing a publication? Add it in the <a :href="publicationsUrl" target="_blank" rel="noopener" class="underline">group's Publications tab</a>, then refresh this list.</p>
           <button v-if="item.can_edit" type="button" class="btn btn-xs" @click="refreshPublications">Refresh publications</button>
           <div v-if="answers.publications.length" class="overflow-x-auto">
             <table class="w-full text-sm text-left">
@@ -304,10 +336,10 @@ watch(() => props.group.uuid, uuid => { if (uuid) load(); }, { immediate: true }
           Next
         </button>
         <button v-if="item.can_edit" class="btn" :disabled="!editable" @click="saveDraft">
-          Save draft
+          {{ item.status === 'revision_requested' ? 'Save changes' : 'Save draft' }}
         </button>
         <button v-if="item.can_edit && step === 6" class="btn" :disabled="!editable" @click="confirmSubmit = true">
-          Submit request
+          {{ item.status === 'revision_requested' ? 'Resubmit request' : 'Submit request' }}
         </button>
         <button v-if="item.status === 'draft' && item.can_delete" type="button" class="btn btn-xs text-red-700 border-red-300 ml-auto" :disabled="!editable" @click="confirmDelete = true">
           Delete Draft

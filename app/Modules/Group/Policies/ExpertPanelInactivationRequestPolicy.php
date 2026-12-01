@@ -3,6 +3,7 @@
 namespace App\Modules\Group\Policies;
 
 use App\Modules\Group\Models\{Group, ExpertPanelInactivationRequest};
+use App\Modules\Group\Actions\InactivationReviewers;
 use App\Modules\User\Models\User;
 
 class ExpertPanelInactivationRequestPolicy
@@ -12,6 +13,8 @@ class ExpertPanelInactivationRequestPolicy
         return ExpertPanelInactivationRequest::eligible($group) && (
             $user->hasAnyRole(['super-user', 'super-admin'])
             || ($user->person && $group->memberIsActive($user->person->id))
+            || ($group->inactivationRequest && $group->inactivationRequest->status !== ExpertPanelInactivationRequest::DRAFT
+                && (app(InactivationReviewers::class)->allows($user, $group, 'core') || app(InactivationReviewers::class)->allows($user, $group, 'oc')))
         );
     }
 
@@ -30,8 +33,18 @@ class ExpertPanelInactivationRequestPolicy
 
     public function update(User $user, ExpertPanelInactivationRequest $request): bool
     {
-        // Revision editing is enabled with the Phase 2 review actions.
-        return $request->status === ExpertPanelInactivationRequest::DRAFT && $this->create($user, $request->group);
+        return in_array($request->status, [ExpertPanelInactivationRequest::DRAFT, ExpertPanelInactivationRequest::REVISION_REQUESTED], true) && $this->create($user, $request->group);
+    }
+
+    public function review(User $user, ExpertPanelInactivationRequest $request): bool
+    {
+        $stage = match ($request->status) {
+            ExpertPanelInactivationRequest::SUBMITTED => 'core',
+            ExpertPanelInactivationRequest::PENDING_OC_REVIEW => 'oc',
+            default => null,
+        };
+        return $stage && $request->review_stage === $stage && ExpertPanelInactivationRequest::eligible($request->group)
+            && app(InactivationReviewers::class)->allows($user, $request->group, $stage, true, true);
     }
 
     public function delete(User $user, ExpertPanelInactivationRequest $request): bool

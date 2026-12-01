@@ -567,7 +567,7 @@ export default {
             <FundingAwardsTab v-if="group.expert_panel?.uuid" :expert-panel="group.expert_panel" />
           </tab-item>
           <tab-item label="Inactivation Request" :visible="group.can_view_inactivation_request">
-            <InactivationRequest v-if="group.uuid && group.can_view_inactivation_request" :key="group.uuid" :group="group" />
+            <InactivationRequest v-if="group.uuid && group.can_view_inactivation_request" :key="group.uuid" :group="group" @approved="getGroup" />
           </tab-item>
 
 

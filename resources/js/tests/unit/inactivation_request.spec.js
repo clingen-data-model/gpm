@@ -7,6 +7,7 @@ import ContactListSelector from '@/components/forms/ContactListSelector.vue';
 import InactivationParentSelect from '@/components/groups/InactivationParentSelect.vue';
 import InactivationTextField from '@/components/groups/InactivationTextField.vue';
 import ModalDialog from '@/components/ModalDialog.vue';
+import InactivationReviewPanel from '@/components/groups/InactivationReviewPanel.vue';
 
 vi.mock('@/http', () => ({ api: { get: vi.fn(), post: vi.fn(), put: vi.fn(), delete: vi.fn() } }));
 const draft = () => ({
@@ -27,6 +28,86 @@ async function render(data = draft(), isGcep = true) {
 beforeEach(() => vi.resetAllMocks());
 
 describe('Inactivation request', () => {
+  async function chooseReport(wrapper, file = new File(['report'], 'report.txt', { type: 'text/plain' })) {
+    await button(wrapper, 'E. Final curation report').trigger('click');
+    Object.defineProperty(wrapper.find('input[type="file"]').element, 'files', { configurable: true, value: [file] });
+  }
+
+  it('uploads a report without replacing unsaved answers and lists its download', async () => {
+    const data = draft();
+    const wrapper = await render(data);
+    await wrapper.find('input').setValue('Unsaved name');
+    await chooseReport(wrapper);
+    api.post.mockResolvedValue({ data: { data: { ...data, version: 2, documents: [{ uuid: 'doc', filename: 'report.txt', download_url: '/documents/doc' }] } } });
+    await button(wrapper, 'Upload report').trigger('click');
+    await flushPromises();
+    expect(wrapper.text()).toContain('Report uploaded');
+    expect(wrapper.find('a[href="/documents/doc"]').text()).toBe('report.txt');
+    expect(api.post.mock.calls[0][2].headers['Content-Type']).toBe('multipart/form-data');
+    await button(wrapper, 'A. Contact information').trigger('click');
+    expect(wrapper.find('input').element.value).toBe('Unsaved name');
+    wrapper.unmount();
+  });
+
+  it.each([[403, 'Permission denied'], [413, 'exceeds the server upload limit'], [419, 'session has expired'], [500, 'server was unable to store'], [422, 'Unsupported file type']])('explains upload HTTP %s and preserves existing reports', async (status, message) => {
+    const data = { ...draft(), documents: [{ uuid: 'old', filename: 'existing.pdf', download_url: '/documents/old' }] };
+    const wrapper = await render(data);
+    await chooseReport(wrapper);
+    api.post.mockRejectedValue({ response: { status, data: { message: 'Private exception detail', ...(status === 422 ? { errors: { file: ['Unsupported file type'] } } : {}) } } });
+    await button(wrapper, 'Upload report').trigger('click');
+    await flushPromises();
+    expect(wrapper.text()).toContain(message);
+    expect(wrapper.text()).not.toContain('Private exception detail');
+    expect(wrapper.find('a[href="/documents/old"]').exists()).toBe(true);
+    wrapper.unmount();
+  });
+
+  it('checks report size against the backend-provided limit before uploading', async () => {
+    const wrapper = await render({ ...draft(), upload_max_kb: 1 });
+    await chooseReport(wrapper, new File(['x'.repeat(1025)], 'report.txt', { type: 'text/plain' }));
+    await button(wrapper, 'Upload report').trigger('click');
+    expect(api.post).not.toHaveBeenCalled();
+    expect(wrapper.text()).toContain('exceeds the permitted size');
+    wrapper.unmount();
+  });
+
+  it('posts reviewer decisions with the version and refreshes the approved group', async () => {
+    const data = { ...draft(), status: 'submitted', can_edit: false, can_delete: false, review_actions: ['approve'] };
+    const wrapper = await render(data);
+    api.post.mockResolvedValue({ data: { data: { ...data, status: 'approved', version: 2, review_actions: [] } } });
+    wrapper.findComponent(InactivationReviewPanel).vm.$emit('review', { action: 'approve', comment: 'Complete.' });
+    await flushPromises();
+    expect(api.post).toHaveBeenCalledWith('/api/groups/group/inactivation-request/review', { version: 1, action: 'approve', comment: 'Complete.' });
+    expect(wrapper.emitted('approved')).toHaveLength(1);
+    expect(wrapper.text()).toContain('Status: Approved');
+    expect(wrapper.find('fieldset').element.disabled).toBe(true);
+    wrapper.unmount();
+  });
+
+  it('allows corrections but not deletion when revisions were requested', async () => {
+    const data = { ...draft(), status: 'revision_requested', review_stage: 'oc', can_delete: false };
+    const wrapper = await render(data);
+    expect(wrapper.text()).toContain('Resubmission will return to OC Chairs review');
+    expect(button(wrapper, 'Save changes')).toBeDefined();
+    await button(wrapper, 'G. Additional opportunities').trigger('click');
+    expect(button(wrapper, 'Resubmit request')).toBeDefined();
+    expect(button(wrapper, 'Delete Draft')).toBeUndefined();
+    expect(wrapper.find('fieldset').element.disabled).toBe(false);
+    wrapper.unmount();
+  });
+
+  it('loads editing choices when an administrator requests revisions', async () => {
+    const data = { ...draft(), status: 'submitted', can_edit: false, can_delete: false, review_actions: ['request_revision'] };
+    const wrapper = await render(data);
+    expect(api.get).not.toHaveBeenCalledWith('/api/groups/group/inactivation-request/options');
+    api.post.mockResolvedValue({ data: { data: { ...data, status: 'revision_requested', can_edit: true, version: 2, review_actions: [] } } });
+    wrapper.findComponent(InactivationReviewPanel).vm.$emit('review', { action: 'request_revision', comment: 'Clarify.' });
+    await flushPromises();
+    expect(api.get).toHaveBeenCalledWith('/api/groups/group/inactivation-request/options');
+    expect(wrapper.findComponent(ContactListSelector).props('members')).toEqual(options.members);
+    wrapper.unmount();
+  });
+
   it('refreshes the compact publication list without losing other edits', async () => {
     const data = draft();
     data.answers.publications = [{ publication_id: 'paper', pmid: '123', pmcid: 'PMC123', title: 'Paper', pmc_compliant: 'unknown' }];

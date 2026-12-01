@@ -4,6 +4,7 @@ namespace App\Modules\Group\Models;
 
 use App\Models\Traits\HasDocuments;
 use App\Models\Traits\HasUuid;
+use App\Models\Activity;
 use App\Modules\User\Models\User;
 use Illuminate\Database\Eloquent\Model;
 
@@ -34,6 +35,7 @@ class ExpertPanelInactivationRequest extends Model implements \App\Models\Contra
 
     public function group() { return $this->belongsTo(Group::class); }
     public function receivingGroup() { return $this->belongsTo(Group::class, 'receiving_group_id'); }
+    public function history() { return $this->morphMany(Activity::class, 'subject')->where('log_name', 'inactivation-requests'); }
     public function creator() { return $this->belongsTo(User::class, 'created_by_id'); }
     public function submitter() { return $this->belongsTo(User::class, 'submitted_by_id'); }
     public function approver() { return $this->belongsTo(User::class, 'approved_by_id'); }

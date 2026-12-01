@@ -38,13 +38,13 @@ class ApplicationSubmissionAssignNextAction
         $this->handle($event->submission->group);
     }
 
-    private function resolveAssignedGroup(Group $group): int
+    public function resolveAssignedGroup(Group $group): int
     {
-        if ($group->expertPanel->isScvcep) {
+        if ($group->expertPanel?->isScvcep ?? $group->isScvcep) {
             return config('next_actions.assignees.somatic-curation-core-group.id');
         }
 
-        if ($group->expertPanel->isVcep) {
+        if ($group->expertPanel?->isVcep ?? $group->isVcep) {
             return config('next_actions.assignees.cdwg-oc.id');
         }
 

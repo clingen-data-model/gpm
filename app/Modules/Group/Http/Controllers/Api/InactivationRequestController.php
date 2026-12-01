@@ -3,7 +3,7 @@
 namespace App\Modules\Group\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
-use App\Modules\Group\Actions\{InactivationAnswersValidate, InactivationRequestStart, InactivationContacts, InactivationPublications, InactivationUploadLimit, InactivationParent};
+use App\Modules\Group\Actions\{InactivationAnswersValidate, InactivationRequestStart, InactivationContacts, InactivationPublications, InactivationUploadLimit, InactivationParent, InactivationHistory, InactivationNotify, InactivationReview};
 use App\Modules\Group\Http\Resources\ExpertPanelInactivationRequestResource;
 use App\Modules\Group\Models\{Group, ExpertPanelInactivationRequest};
 use Illuminate\Http\Request;
@@ -51,10 +51,15 @@ class InactivationRequestController extends Controller
             $item->answers = $validate->handle($group, $answers, true, $item->answers);
             $item->schema_version = 3;
             if (!$item->documents()->exists()) throw ValidationException::withMessages(['final_report' => 'Upload a final curation report before submitting.']);
-            $item->status = ExpertPanelInactivationRequest::SUBMITTED;
-            $item->review_stage = 'core';
+            $from = $item->status;
+            $resubmission = $from === ExpertPanelInactivationRequest::REVISION_REQUESTED;
+            $stage = $resubmission && $item->review_stage === 'oc' ? 'oc' : 'core';
+            $item->status = $stage === 'oc' ? ExpertPanelInactivationRequest::PENDING_OC_REVIEW : ExpertPanelInactivationRequest::SUBMITTED;
+            $item->review_stage = $stage;
             $item->submitted_at = now();
             $item->submitted_by_id = $request->user()->id;
+            app(InactivationHistory::class)->record($item, $request->user(), $resubmission ? 'resubmitted' : 'submitted', $from);
+            app(InactivationNotify::class)->schedule($item, $resubmission ? 'resubmitted' : 'submitted');
         });
         if ($changed) return response()->json(['data' => $result->resolve($request), 'errors' => ['publications_acknowledged' => ['The publication list changed. Review it and acknowledge it again before submitting.']]], 422);
         return $result;
@@ -84,7 +89,12 @@ class InactivationRequestController extends Controller
         $path = null;
         try {
             return $this->mutate($request, $group, function ($item) use ($request, &$path) {
-                $request->validate(['file' => 'required|file|max:'.InactivationUploadLimit::kilobytes().'|mimes:pdf,csv,txt,xls,xlsx,doc,docx']);
+                $request->validate(['file' => 'required|file|max:'.InactivationUploadLimit::kilobytes().'|mimes:pdf,csv,txt,xls,xlsx,doc,docx'], [
+                    'file.required' => 'Select a final curation report to upload.',
+                    'file.uploaded' => 'The report could not be uploaded. Check the permitted size and try again.',
+                    'file.max' => 'The report exceeds the permitted size of '.InactivationUploadLimit::kilobytes().' KB.',
+                    'file.mimes' => 'Unsupported file type. Upload a PDF, CSV, text, Excel, or Word report.',
+                ]);
                 $file = $request->file('file');
                 $path = Storage::disk('local')->putFile('documents/inactivation', $file);
                 abort_unless($path, 500, 'Could not store the report.');
@@ -96,8 +106,17 @@ class InactivationRequestController extends Controller
                 ]);
             });
         } catch (\Throwable $exception) {
-            if ($path) Storage::disk('local')->delete($path);
-            throw $exception;
+            if ($path) {
+                try { Storage::disk('local')->delete($path); }
+                catch (\Throwable $cleanupException) { report($cleanupException); }
+            }
+            if ($exception instanceof ValidationException || $exception instanceof \Illuminate\Auth\Access\AuthorizationException
+                || $exception instanceof \Illuminate\Database\Eloquent\ModelNotFoundException
+                || ($exception instanceof \Symfony\Component\HttpKernel\Exception\HttpExceptionInterface && $exception->getStatusCode() < 500)) {
+                throw $exception;
+            }
+            report($exception);
+            return response()->json(['message' => 'The server was unable to store the report. Please try again.'], 500);
         }
     }
 
@@ -136,6 +155,7 @@ class InactivationRequestController extends Controller
     private function mutate(Request $request, Group $group, callable $change)
     {
         return DB::transaction(function () use ($request, $group, $change) {
+            Group::whereKey($group->id)->lockForUpdate()->firstOrFail();
             $item = ExpertPanelInactivationRequest::where('group_id', $group->id)->lockForUpdate()->firstOrFail();
             $this->authorize('update', $item);
             $request->validate(['version' => 'required|integer|min:1']);
@@ -145,6 +165,11 @@ class InactivationRequestController extends Controller
             $item->save();
             return new ExpertPanelInactivationRequestResource($item->fresh());
         });
+    }
+
+    public function review(Request $request, Group $group, InactivationReview $action)
+    {
+        return new ExpertPanelInactivationRequestResource($action->handle($group, $request->user(), $request->only('version', 'action', 'comment')));
     }
 
     public function options(Request $request, Group $group, InactivationContacts $contacts)

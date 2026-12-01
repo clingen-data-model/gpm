@@ -102,6 +102,7 @@ Route::group([
             Route::delete('/', 'destroy');
             Route::get('/options', 'options');
             Route::post('/submit', 'submit');
+            Route::post('/review', 'review');
             Route::post('/publications/refresh', 'refreshPublications');
             Route::post('/documents', 'upload');
             Route::delete('/documents/{documentUuid}', 'deleteDocument');
