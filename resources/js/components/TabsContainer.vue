@@ -5,6 +5,7 @@ import { h } from 'vue';
 export default {
     name: 'TabsContainer',
     props: {
+        tabAliases: { type: Object, default: () => ({}) },
         tabLocation: {
             required: false,
             type: String,
@@ -56,7 +57,7 @@ export default {
         },
 
         activateTabWithLabel (routeLabel) {
-            const normalized = routeLabel.toLowerCase();
+            const normalized = this.tabAliases[routeLabel.toLowerCase()] || routeLabel.toLowerCase();
             const idx = this.tabs
                 .map(t => t.label.toLowerCase())
                 .findIndex(label => label === normalized);

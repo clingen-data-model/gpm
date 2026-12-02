@@ -14,7 +14,7 @@ import NotificationList from '../components/NotificationList.vue'
 import DemographicsForm from '../components/people/DemographicsForm.vue';
 import CoreMemberAttestationForm from '@/components/people/CoreMemberAttestationForm.vue'
 import { featureIsEnabled } from '@/utils.js'
-import { hasAnyPermission, hasPermission } from '@/auth_utils.js'
+import { hasAnyPermission, hasPermission, hasRole } from '@/auth_utils.js'
 
 const store = useStore();
 const router = useRouter();
@@ -124,6 +124,7 @@ const showApplicationActivity = computed(() => {
             && hasAnyPermission(['ep-applications-comment', 'ep-applications-approve'])
         )
 })
+const showInactivationActivity = computed(() => hasRole('super-user') || hasRole('super-admin') || hasAnyPermission(['ep-applications-manage', 'ep-applications-comment', 'ep-applications-approve']));
 
 onMounted(async () => {
     await store.dispatch('getCurrentUser');
@@ -149,7 +150,7 @@ const navigateToGroup = (item) => {
 
     <DashboardAlerts :user="user" />
 
-    <ApplicationActivity v-if="showApplicationActivity" :user="user" class="screen-block" />
+    <ApplicationActivity v-if="showApplicationActivity || showInactivationActivity" :include-applications="showApplicationActivity" :user="user" class="screen-block" />
 
     <tabs-container class="mt-8">
       <tab-item label="Your Groups">

@@ -11,8 +11,11 @@ class InactivationNotify
     public function schedule(ExpertPanelInactivationRequest $item, string $action, ?string $comment = null): void
     {
         $group = $item->group;
-        if (in_array($action, ['submitted', 'resubmitted', 'forwarded'])) {
+        if (in_array($action, ['judgement_created', 'judgement_updated', 'judgement_withdrawn'])) {
+            $emails = app(InactivationReviewers::class)->recipients($group, 'core');
+        } elseif (in_array($action, ['submitted', 'resubmitted', 'forwarded'])) {
             $emails = app(InactivationReviewers::class)->recipients($group, $item->review_stage);
+            if ($action === 'resubmitted' && $item->review_stage === 'oc') $emails = $emails->merge(app(InactivationReviewers::class)->recipients($group, 'core'));
         } else {
             $emails = $this->contacts($group, $action === 'approved' ? ['coordinator', 'chair', 'grant-liaison'] : ['coordinator']);
             $emails = $emails->merge(collect($item->answers['liaisons'] ?? [])->pluck('email'));
@@ -24,7 +27,7 @@ class InactivationNotify
         $emails = $emails->filter(fn ($email) => is_string($email) && filter_var(trim($email), FILTER_VALIDATE_EMAIL))
             ->map(fn ($email) => strtolower(trim($email)))->unique()->values()->all();
         $notification = new InactivationRequestNotification($group->display_name,
-            url('/groups/'.$group->uuid.'?tab=inactivation-request'), $action, $comment);
+            url('/groups/'.$group->uuid).'?'.http_build_query(['tab' => 'inactivation request']), $action, $comment);
         DB::afterCommit(function () use ($emails, $notification) {
             foreach ($emails as $email) Notification::route('mail', $email)->notify(clone $notification);
         });

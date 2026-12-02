@@ -7,6 +7,7 @@
     import { featureIsEnabled } from '@/utils.js';
 
     const props = defineProps({
+        includeApplications: { type: Boolean, default: true },
         user: {
             type: Object,
             required: true
@@ -53,10 +54,15 @@
 
     const groups = ref([]);
     const getApplicationActivity = async () => {
-        groups.value = await api.get('/api/groups/applications').then(response => response.data.data)
+        groups.value = await api.get('/api/groups/applications').then(response => response.data.data.filter(item => props.includeApplications || item.activity_type === 'inactivation'))
     }
 
+    const inactivationRoute = group => ({ path: `/groups/${group.uuid}`, query: { tab: 'inactivation request' } });
     const goToApplication = (group) => {
+        if (group.activity_type === 'inactivation') {
+            router.push(inactivationRoute(group));
+            return;
+        }
         router.push({
             name: 'ApplicationDetail',
             params:{
@@ -97,7 +103,8 @@
       @row-click="goToApplication"
     >
       <template #cell-actions="{item}">
-        <div class="flex space-x-2">
+        <router-link v-if="item.activity_type === 'inactivation'" :to="inactivationRoute(item)" class="btn btn-xs">View request</router-link>
+        <div v-else class="flex space-x-2">
           <div v-if="hasMadeJudgementOn(item)">
             <popper hover arrow placement="right">
               <badge :color="judgementColor(item)">

@@ -9,6 +9,7 @@ use App\Models\AnnualUpdateWindow;
 use App\Modules\Group\Models\Group;
 use App\Http\Controllers\Controller;
 use Illuminate\Support\Facades\Response;
+use App\Modules\Group\Actions\AnnualUpdateInactivation;
 
 class AnnualUpdateController extends Controller
 {
@@ -49,7 +50,7 @@ class AnnualUpdateController extends Controller
         $annualUpdate = AnnualUpdate::findOrFail($id);
         $annualUpdate->loadForUse();
 
-        return $annualUpdate;
+        return app(AnnualUpdateInactivation::class)->response($annualUpdate, request()->user());
     }
 
     public function showLatestForGroup(Group $group)
@@ -64,7 +65,7 @@ class AnnualUpdateController extends Controller
 
         $review->loadForUse();
 
-        return $review;
+        return app(AnnualUpdateInactivation::class)->response($review, request()->user());
     }
 
     public function showForGroup(Group $group, $updateId)
@@ -72,7 +73,7 @@ class AnnualUpdateController extends Controller
         $update = AnnualUpdate::find($updateId);
         $update->loadForUse();
 
-        return $update;
+        return app(AnnualUpdateInactivation::class)->response($update, request()->user());
     }
 
 

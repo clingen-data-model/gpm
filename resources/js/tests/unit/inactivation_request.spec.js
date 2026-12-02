@@ -18,7 +18,7 @@ const draft = () => ({
     public_text: '', materials_access: '', publications: [], continuing_members: [] },
 });
 const options = { members: [{ id: 7, member_id: 7, person_id: 17, name: 'Test Liaison', role: 'Grant Liaison', email: 'liaison@example.org' }], receiving_groups: [{ id: 9, name: 'Receiving EP', affiliation_id: '50049', parent_name: 'Receiving CDWG' }], receiving_members: [], receiving_liaison_suggestions: [] };
-const button = (wrapper, text) => wrapper.findAll('button').find(b => b.text() === text);
+const button = (wrapper, text) => wrapper.findAll('button').find(b => b.text().toLowerCase() === text.toLowerCase());
 async function render(data = draft(), isGcep = true) {
   api.get.mockImplementation(url => Promise.resolve({ data: url.endsWith('/options') ? options : { data, can_start: true } }));
   const wrapper = mount(InactivationRequest, { props: { group: { uuid: 'group', is_gcep: isGcep } }, global: { stubs: { RichTextEditor: { props: ['modelValue'], template: '<textarea :value="modelValue" @input="$emit(\'update:modelValue\', $event.target.value)" />' } } } });
@@ -28,6 +28,17 @@ async function render(data = draft(), isGcep = true) {
 beforeEach(() => vi.resetAllMocks());
 
 describe('Inactivation request', () => {
+  it('posts OC judgements separately without emitting group approval', async () => {
+    const data = { ...draft(), status: 'pending_oc_review', can_edit: false, can_judge: true, review_round: 1, review_actions: [], judgements: [] };
+    const wrapper = await render(data);
+    api.post.mockResolvedValue({ data: { data: { ...data, version: 2 } } });
+    wrapper.findComponent(InactivationReviewPanel).vm.$emit('judgement', { action: 'create', decision: 'approve', comment: '' });
+    await flushPromises();
+    expect(api.post).toHaveBeenCalledWith('/api/groups/group/inactivation-request/judgements', { version: 1, action: 'create', decision: 'approve', comment: '' });
+    expect(wrapper.emitted('approved')).toBeUndefined();
+    expect(wrapper.text()).toContain('EP status has not changed');
+    wrapper.unmount();
+  });
   async function chooseReport(wrapper, file = new File(['report'], 'report.txt', { type: 'text/plain' })) {
     await button(wrapper, 'E. Final curation report').trigger('click');
     Object.defineProperty(wrapper.find('input[type="file"]').element, 'files', { configurable: true, value: [file] });
@@ -36,7 +47,7 @@ describe('Inactivation request', () => {
   it('uploads a report without replacing unsaved answers and lists its download', async () => {
     const data = draft();
     const wrapper = await render(data);
-    await wrapper.find('input').setValue('Unsaved name');
+    await wrapper.find('input[type="date"]').setValue('2026-12-01');
     await chooseReport(wrapper);
     api.post.mockResolvedValue({ data: { data: { ...data, version: 2, documents: [{ uuid: 'doc', filename: 'report.txt', download_url: '/documents/doc' }] } } });
     await button(wrapper, 'Upload report').trigger('click');
@@ -45,7 +56,7 @@ describe('Inactivation request', () => {
     expect(wrapper.find('a[href="/documents/doc"]').text()).toBe('report.txt');
     expect(api.post.mock.calls[0][2].headers['Content-Type']).toBe('multipart/form-data');
     await button(wrapper, 'A. Contact information').trigger('click');
-    expect(wrapper.find('input').element.value).toBe('Unsaved name');
+    expect(wrapper.find('input[type="date"]').element.value).toBe('2026-12-01');
     wrapper.unmount();
   });
 
@@ -112,7 +123,7 @@ describe('Inactivation request', () => {
     const data = draft();
     data.answers.publications = [{ publication_id: 'paper', pmid: '123', pmcid: 'PMC123', title: 'Paper', pmc_compliant: 'unknown' }];
     const wrapper = await render(data);
-    await wrapper.find('input').setValue('Unsaved name');
+    await wrapper.find('input[type="date"]').setValue('2026-12-01');
     await button(wrapper, 'F. Publications').trigger('click');
     expect(wrapper.find('table').text()).toContain('PMC123');
     expect(wrapper.find('table input').exists()).toBe(false);
@@ -126,7 +137,7 @@ describe('Inactivation request', () => {
     expect(wrapper.find('select').element.value).toBe('yes');
     expect(wrapper.find('input[type="checkbox"]').element.checked).toBe(false);
     await button(wrapper, 'A. Contact information').trigger('click');
-    expect(wrapper.find('input').element.value).toBe('Unsaved name');
+    expect(wrapper.find('input[type="date"]').element.value).toBe('2026-12-01');
     wrapper.unmount();
   });
 
@@ -169,29 +180,75 @@ describe('Inactivation request', () => {
     wrapper.unmount();
   });
 
-  it('preserves chosen parents through save and initializes only on receiver changes', async () => {
+  it.each(['gcep', 'vcep', 'scvcep'])('shows live %s information without changing saved draft parents', async type => {
     const data = draft();
-    data.answers.parent_group_id = 30; data.answers.parent_name = 'Chosen CDWG';
-    const wrapper = await render(data);
-    expect(wrapper.findComponent(InactivationParentSelect).props('id')).toBe(30);
-    wrapper.findComponent(InactivationParentSelect).vm.$emit('select', { id: 31, name: 'Other CDWG' });
-    api.put.mockImplementation((url, payload) => Promise.resolve({ data: { data: { ...data, version: 2, answers: payload.answers } } }));
-    await button(wrapper, 'Save draft').trigger('click');
-    await flushPromises();
-    expect(api.put.mock.calls[0][1].answers.parent_group_id).toBe(31);
+    data.answers.parent_group_id = 30; data.answers.parent_name = 'Legacy chosen parent';
+    data.group_summary = { name: 'Current GPM panel', affiliation_id: '456', parent_name: 'Actual parent', parent_type: type === 'scvcep' ? 'sccdwg' : 'cdwg' };
+    const wrapper = await render(data, type === 'gcep');
+    expect(wrapper.find('[data-testid="group-summary"]').text()).toContain('Current GPM panel');
+    expect(wrapper.find('[data-testid="group-summary"]').text()).toContain(type === 'scvcep' ? 'SC-CDWG' : 'CDWG');
+    expect(wrapper.findComponent(InactivationParentSelect).exists()).toBe(false);
+    expect(wrapper.findComponent(ContactListSelector).props('disabled')).toBe(false);
+    api.put.mockImplementation((url, payload) => Promise.resolve({ data: { data: { ...data, answers: payload.answers } } }));
+    await button(wrapper, 'Save draft').trigger('click'); await flushPromises();
+    expect(api.put.mock.calls[0][1].answers.parent_group_id).toBe(30);
+    wrapper.unmount();
+  });
+
+  it('updates receiving summaries and displays missing parents without parent selectors', async () => {
+    const wrapper = await render();
     await button(wrapper, 'B. Transfer panel').trigger('click');
-    api.get.mockResolvedValue({ data: options });
-    const selector = wrapper.findAllComponents(SearchSelect).find(s => s.props('placeholder').includes('panels'));
-    selector.vm.$emit('update:modelValue', { ...options.receiving_groups[0], parent_group_id: 40, parent_name: 'SC parent', parent_type: 'sccdwg' });
-    await flushPromises();
-    expect(wrapper.findComponent(InactivationParentSelect).props()).toMatchObject({ id: 40, type: 'sccdwg' });
-    wrapper.findComponent(InactivationParentSelect).vm.$emit('select', { id: 41, name: 'Chosen SC parent' });
-    selector.vm.$emit('update:modelValue', options.receiving_groups[0]);
-    await flushPromises();
-    expect(wrapper.findComponent(InactivationParentSelect).props('id')).toBe(41);
-    wrapper.findAllComponents(SearchSelect).find(s => s.props('placeholder').includes('panels')).vm.$emit('update:modelValue', { id: 10, name: 'Different EP', parent_group_id: null, parent_type: 'cdwg' });
-    await flushPromises();
-    expect(wrapper.findComponent(InactivationParentSelect).props()).toMatchObject({ id: null, type: 'cdwg' });
+    const select = () => wrapper.findAllComponents(SearchSelect).find(s => s.props('placeholder').includes('panels'));
+    select().vm.$emit('update:modelValue', options.receiving_groups[0]); await flushPromises();
+    expect(wrapper.find('[data-testid="receiving-summary"]').text()).toContain('Receiving CDWG');
+    select().vm.$emit('update:modelValue', { id: 10, name: 'New SC panel', parent_type: 'sccdwg' }); await flushPromises();
+    expect(wrapper.find('[data-testid="receiving-summary"]').text()).toContain('New SC panel');
+    expect(wrapper.find('[data-testid="receiving-summary"]').text()).toContain('SC-CDWG');
+    expect(wrapper.find('[data-testid="receiving-summary"]').text()).toContain('Not assigned.');
+    expect(wrapper.findComponent(InactivationParentSelect).exists()).toBe(false);
+    wrapper.unmount();
+  });
+
+  it('keeps submitted summaries historical and liaison selectors disabled', async () => {
+    const data = { ...draft(), status: 'submitted', can_edit: false, can_delete: false };
+    data.answers.parent_name = 'Historical parent';
+    data.group_summary = { name: 'Changed current group', parent_name: 'New parent' };
+    const wrapper = await render(data);
+    expect(wrapper.find('[data-testid="group-summary"]').text()).toContain('Historical parent');
+    expect(wrapper.find('[data-testid="group-summary"]').text()).not.toContain('Changed current group');
+    expect(wrapper.findComponent(ContactListSelector).props('disabled')).toBe(true);
+    wrapper.unmount();
+  });
+
+  it('labels nested and attachment errors, links sections and clears only corrected fields', async () => {
+    const wrapper = await render();
+    api.put.mockRejectedValue({ response: { data: { errors: {
+      'answers.liaisons.0.email': ['Invalid email.'], public_text: ['This is required.'], final_report: ['Upload a report.'],
+    } } } });
+    await button(wrapper, 'Save draft').trigger('click'); await flushPromises();
+    expect(wrapper.find('[role="alert"]').text()).toContain('A. Contact Information \u2014 EP Grant Liaisons \u2014 #1 / email');
+    expect(wrapper.findAll('.section-error')).toHaveLength(3);
+    await wrapper.find('[role="alert"]').findAll('button')[1].trigger('click');
+    expect(wrapper.find('h3').text()).toBe('C. Public-facing Text');
+    wrapper.findComponent(InactivationTextField).vm.$emit('update:modelValue', 'Explanation'); await flushPromises();
+    expect(wrapper.findAll('.section-error')).toHaveLength(2);
+    expect(wrapper.find('[role="alert"]').text()).toContain('E. Final Curation Report \u2014 Final curation report');
+    wrapper.unmount();
+  });
+
+  it('uses existing action styles and preserves confirmation cancellation', async () => {
+    const wrapper = await render();
+    expect(button(wrapper, 'Previous').element.disabled).toBe(true);
+    expect(button(wrapper, 'Save draft').classes()).toContain('gray');
+    expect(button(wrapper, 'Delete Draft').classes()).toContain('red');
+    await button(wrapper, 'G. Additional opportunities').trigger('click');
+    expect(button(wrapper, 'Next').element.disabled).toBe(true);
+    expect(button(wrapper, 'Submit request').classes()).toContain('blue');
+    await button(wrapper, 'Submit request').trigger('click');
+    expect(button(wrapper, 'Confirm submission').classes()).toContain('blue');
+    await button(wrapper, 'Keep editing').trigger('click');
+    expect(button(wrapper, 'Confirm submission')).toBeUndefined();
+    expect(api.post).not.toHaveBeenCalled();
     wrapper.unmount();
   });
 
@@ -249,14 +306,14 @@ describe('Inactivation request', () => {
 
   it('saves edits before submission and locks the submitted form', async () => {
     const wrapper = await render();
-    await wrapper.find('input').setValue('Updated name');
+    await wrapper.find('input[type="date"]').setValue('2026-12-02');
     api.put.mockImplementation((url, payload) => Promise.resolve({ data: { data: { ...draft(), answers: payload.answers, version: 2 } } }));
     api.post.mockResolvedValue({ data: { data: { ...draft(), status: 'submitted', can_edit: false, version: 3 } } });
     await button(wrapper, 'G. Additional opportunities').trigger('click');
     await button(wrapper, 'Submit request').trigger('click');
     await button(wrapper, 'Confirm submission').trigger('click');
     await flushPromises();
-    expect(api.put.mock.calls[0][1].answers.group_name).toBe('Updated name');
+    expect(api.put.mock.calls[0][1].answers.request_date).toBe('2026-12-02');
     expect(api.post).toHaveBeenCalledWith('/api/groups/group/inactivation-request/submit', { version: 2 });
     expect(wrapper.text()).toContain('This request is read-only.');
     expect(button(wrapper, 'Save draft')).toBeUndefined();
@@ -312,7 +369,7 @@ describe('Inactivation request', () => {
     const selector = wrapper.findAllComponents(SearchSelect).find(s => s.props('placeholder').includes('panels'));
     selector.vm.$emit('update:modelValue', options.receiving_groups[0]);
     await flushPromises();
-    expect(wrapper.findComponent(InactivationParentSelect).props('name')).toBe('Receiving CDWG');
+    expect(wrapper.find('[data-testid="receiving-summary"]').text()).toContain('Receiving CDWG');
     expect(wrapper.find('dl').text()).toContain('50049');
     expect(wrapper.find('dl input').exists()).toBe(false);
     expect(wrapper.findComponent(ContactListSelector).props('modelValue')).toHaveLength(1);
@@ -320,7 +377,7 @@ describe('Inactivation request', () => {
     await wrapper.find('select').setValue('no');
     await wrapper.find('select').setValue('yes');
     expect(wrapper.findComponent(ContactListSelector).props('modelValue')).toHaveLength(0);
-    expect(wrapper.findComponent(InactivationParentSelect).props('name')).toBe('Receiving CDWG');
+    expect(wrapper.find('[data-testid="receiving-summary"]').text()).toContain('Receiving CDWG');
     wrapper.unmount();
   });
 

@@ -28,12 +28,14 @@ class ExpertPanelInactivationRequest extends Model implements \App\Models\Contra
     }
 
     protected $casts = [
+        'review_round' => 'integer',
         'answers' => 'array', 'version' => 'integer', 'schema_version' => 'integer',
         'submitted_at' => 'datetime', 'approved_at' => 'datetime',
         'revision_requested_at' => 'datetime', 'forwarded_at' => 'datetime',
     ];
 
     public function group() { return $this->belongsTo(Group::class); }
+    public function judgements() { return $this->hasMany(InactivationJudgement::class, 'request_id'); }
     public function receivingGroup() { return $this->belongsTo(Group::class, 'receiving_group_id'); }
     public function history() { return $this->morphMany(Activity::class, 'subject')->where('log_name', 'inactivation-requests'); }
     public function creator() { return $this->belongsTo(User::class, 'created_by_id'); }

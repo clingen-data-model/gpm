@@ -378,7 +378,7 @@ export default {
     <div class="flex space-x-4">
       <div class="flex-grow mt-4">
         <ApplicationSummary v-if="group.isApplying" :group="group" />
-        <tabs-container @tab-changed="handleTabChange">
+        <tabs-container :tab-aliases="{ 'inactivation-request': 'inactivation request' }" @tab-changed="handleTabChange">
           <tab-item label="Members">
             <MemberList :group="group" />
             <submission-wrapper

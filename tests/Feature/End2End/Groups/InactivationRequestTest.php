@@ -563,6 +563,32 @@ class InactivationRequestTest extends TestCase
     }
 
     #[Test]
+    public function submission_captures_actual_group_summaries_without_changing_groups(): void
+    {
+        $data = $this->start();
+        $answers = $this->completeAnswers($data);
+        $answers['group_name'] = 'Legacy request name';
+        $answers['parent_group_id'] = null;
+        $this->putJson($this->url, ['version' => 1, 'answers' => $answers])->assertOk();
+        $parent = Group::factory()->cdwg()->create();
+        $group = $this->panel->group;
+        $receiver = Group::findOrFail($answers['receiving_group_id']);
+        $group->update(['parent_id' => $parent->id]);
+        $receiver->update(['parent_id' => $parent->id]);
+        $this->postJson($this->url.'/documents', ['version' => 2, 'file' => UploadedFile::fake()->create('report.pdf', 10, 'application/pdf')])->assertOk();
+        $snapshot = $this->postJson($this->url.'/submit', ['version' => 3])->assertOk()
+            ->assertJsonPath('data.answers.group_name', $group->display_name)
+            ->assertJsonPath('data.answers.parent_name', $parent->display_name)
+            ->assertJsonPath('data.answers.receiving_parent_name', $parent->display_name)
+            ->assertJsonPath('data.answers.parent_type', 'cdwg')->json('data.answers');
+        $this->assertSame($parent->id, $group->fresh()->parent_id);
+        $this->assertSame($parent->id, $receiver->fresh()->parent_id);
+        $group->update(['parent_id' => null]);
+        $receiver->update(['parent_id' => null]);
+        $this->getJson($this->url)->assertOk()->assertJsonPath('data.answers', $snapshot);
+    }
+
+    #[Test]
     public function nonmember_permissions_do_not_grant_request_or_tab_access(): void
     {
         $this->start();
@@ -609,6 +635,8 @@ class InactivationRequestTest extends TestCase
                 $receiver = Group::factory()->create($attributes);
                 $url = '/api/groups/'.$group->uuid.'/inactivation-request';
                 $data = $this->postJson($url)->assertSuccessful()->assertJsonPath('data.answers.parent_name', $expected)
+                    ->assertJsonPath('data.group_summary.parent_name', $expected)
+                    ->assertJsonPath('data.group_summary.parent_type', $parentType)
                     ->assertJsonPath('data.answers.parent_group_id', $assignedType === $parentType ? $parent->id : null)->json('data');
                 $receivers = $this->getJson($url.'/options')->assertOk()->json('receiving_groups');
                 $option = collect($receivers)->firstWhere('id', $receiver->id);
@@ -625,6 +653,8 @@ class InactivationRequestTest extends TestCase
                 $this->putJson($url, ['version' => 1, 'answers' => $answers])->assertOk()
                     ->assertJsonPath('data.answers.parent_name', $expected)
                     ->assertJsonPath('data.answers.receiving_parent_name', $expected)
+                    ->assertJsonPath('data.receiving_summary.parent_name', $expected)
+                    ->assertJsonPath('data.receiving_summary.parent_type', $parentType)
                     ->assertJsonPath('data.answers.materials_access', 'Keep these draft notes.');
                 $stored = ExpertPanelInactivationRequest::where('group_id', $group->id)->first()->answers;
                 $this->assertSame($expected, $stored['parent_name']);
@@ -648,11 +678,13 @@ class InactivationRequestTest extends TestCase
         $receiver->update(['parent_id' => $parent->id]);
         $this->getJson($this->url)->assertOk()->assertJsonPath('data.answers.parent_name', 'Old parent')
             ->assertJsonPath('data.answers.receiving_parent_name', 'Old receiver parent')
+            ->assertJsonPath('data.group_summary.parent_name', $parent->display_name)
+            ->assertJsonPath('data.receiving_summary.parent_name', $parent->display_name)
             ->assertJsonPath('data.answers.materials_access', 'Existing notes');
         $this->assertSame($answers, $item->fresh()->answers);
         foreach (['submitted', 'approved'] as $status) {
             $item->update(['status' => $status]);
-            $this->getJson($this->url)->assertOk()->assertJsonPath('data.answers', $answers);
+            $this->getJson($this->url)->assertOk()->assertJsonPath('data.answers', $answers)->assertJsonPath('data.group_summary', null)->assertJsonPath('data.receiving_summary', null);
         }
     }
 

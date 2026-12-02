@@ -48,12 +48,21 @@ class InactivationRequestController extends Controller
             $answers = $publications->merge($group, $item->answers, $item->answers);
             $changed = $publications->signature($item->answers['publications'] ?? []) !== $publications->signature($answers['publications']);
             if ($changed) { $item->answers = $answers; return; }
+            // Freeze the GPM information shown in the read-only summaries at submission.
+            $summary = InactivationParent::summary($group);
+            $answers = array_replace($answers, ['group_name' => $summary['name'], 'affiliation_id' => $summary['affiliation_id'],
+                'parent_name' => $summary['parent_name'], 'parent_group_id' => $summary['parent_group_id'], 'parent_type' => $summary['parent_type']]);
+            if (($answers['transfer_planned'] ?? null) === 'yes' && ($receiver = Group::find($answers['receiving_group_id'] ?? null))) {
+                foreach (InactivationParent::summary($receiver) as $key => $value) $answers['receiving_'.$key] = $value;
+            }
             $item->answers = $validate->handle($group, $answers, true, $item->answers);
+            $item->answers = $item->answers + ['parent_type' => $summary['parent_type']];
             $item->schema_version = 3;
             if (!$item->documents()->exists()) throw ValidationException::withMessages(['final_report' => 'Upload a final curation report before submitting.']);
             $from = $item->status;
             $resubmission = $from === ExpertPanelInactivationRequest::REVISION_REQUESTED;
             $stage = $resubmission && $item->review_stage === 'oc' ? 'oc' : 'core';
+            if ($resubmission && $stage === 'oc') $item->review_round++;
             $item->status = $stage === 'oc' ? ExpertPanelInactivationRequest::PENDING_OC_REVIEW : ExpertPanelInactivationRequest::SUBMITTED;
             $item->review_stage = $stage;
             $item->submitted_at = now();
@@ -170,6 +179,11 @@ class InactivationRequestController extends Controller
     public function review(Request $request, Group $group, InactivationReview $action)
     {
         return new ExpertPanelInactivationRequestResource($action->handle($group, $request->user(), $request->only('version', 'action', 'comment')));
+    }
+
+    public function judgement(Request $request, Group $group, \App\Modules\Group\Actions\InactivationJudgementSave $action)
+    {
+        return new ExpertPanelInactivationRequestResource($action->handle($group, $request->user(), $request->only('version', 'action', 'decision', 'comment')));
     }
 
     public function options(Request $request, Group $group, InactivationContacts $contacts)

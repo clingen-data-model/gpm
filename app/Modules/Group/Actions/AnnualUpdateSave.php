@@ -9,6 +9,7 @@ use Lorisleiva\Actions\ActionRequest;
 use Lorisleiva\Actions\Concerns\AsController;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
+use Illuminate\Validation\ValidationException;
 
 class AnnualUpdateSave
 {
@@ -17,15 +18,27 @@ class AnnualUpdateSave
     public function handle(AnnualUpdate $annualReview, $submitterId, $data): AnnualUpdate
     {
         return DB::transaction(function () use ($annualReview, $submitterId, $data) {
+            Group::whereKey($annualReview->expertPanel->group_id)->lockForUpdate()->firstOrFail();
             $annualReview = AnnualUpdate::whereKey($annualReview->id)->lockForUpdate()->firstOrFail();
             abort_if($annualReview->completed_at !== null, 409, 'Completed annual updates are read-only.');
-            Validator::make($data, ['publications_reviewed' => 'sometimes|boolean'])->validate();
+            Validator::make($data, ['publications_reviewed' => 'sometimes|boolean', 'ep_activity' => 'nullable|in:active,inactive'])->validate();
+            // Preserve the historical answer; current request status is never written into this legacy field.
+            unset($data['submitted_inactive_form']);
+            if (array_key_exists('submitted_inactive_form', $annualReview->data ?? [])) {
+                $data['submitted_inactive_form'] = $annualReview->data['submitted_inactive_form'];
+            }
             $data['publications_reviewed'] = (bool) ($data['publications_reviewed'] ?? false);
             // Draft publication rows come from the group, never from client JSON.
             unset($data['publications']);
             $annualReview->submitter_id = $submitterId;
             $annualReview->data = $data;
             $annualReview->save();
+            try {
+                app(AnnualUpdateInactivation::class)->afterSave($annualReview, Auth::user());
+            } catch (\Throwable $exception) {
+                report($exception);
+                throw ValidationException::withMessages(['ep_activity' => 'The Annual Update was not saved because its Inactivation Request could not be prepared. Please retry saving.']);
+            }
             return $annualReview;
         }, 3);
     }
@@ -37,7 +50,7 @@ class AnnualUpdateSave
         $submitterId = $request->get('submitter_id');
         $data = collect($request->get('data', []))->only($this->getDataFields())->toArray();
         $data = $this->normalizeData($data);
-        return $this->handle($annualReview, $submitterId, $data);
+        return app(AnnualUpdateInactivation::class)->response($this->handle($annualReview, $submitterId, $data), $request->user());
     }
 
     public function authorize(ActionRequest $request)

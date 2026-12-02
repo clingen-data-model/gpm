@@ -7,6 +7,7 @@ use App\Modules\Group\Models\Group;
 use Lorisleiva\Actions\ActionRequest;
 use Lorisleiva\Actions\Concerns\AsController;
 use App\Http\Resources\ApplicationActivityResource;
+use App\Modules\Group\Models\ExpertPanelInactivationRequest;
 
 class ApplicationActivityGet
 {
@@ -35,13 +36,26 @@ class ApplicationActivityGet
                         }
                     ]);
 
-        return ApplicationActivityResource::collection($query->get());
+        $applications = $user->hasAnyPermission(['ep-applications-manage', 'ep-applications-comment', 'ep-applications-approve'])
+            ? ApplicationActivityResource::collection($query->get())->resolve($request) : [];
+        $inactivations = ExpertPanelInactivationRequest::with('group.type', 'group.expertPanel')
+            ->whereIn('status', ['submitted', 'pending_oc_review', 'revision_requested'])->get()
+            ->filter(fn ($item) => $user->can('viewActivity', $item))
+            ->map(fn ($item) => [
+                'id' => 'inactivation:'.$item->uuid, 'activity_type' => 'inactivation', 'activity_id' => 'inactivation:'.$item->uuid,
+                'uuid' => $item->group->uuid, 'name' => $item->group->display_name, 'type' => $item->group->type,
+                'last_submission_date' => $item->submitted_at,
+                'submission' => ['type' => ['name' => 'Inactivation Request'], 'status' => ['name' => match ($item->status) {
+                    'submitted' => 'Submitted', 'pending_oc_review' => 'Pending OC Review', default => 'Revision Requested',
+                }]],
+            ])->values()->all();
+        return response()->json(['data' => array_merge($applications, $inactivations)]);
         
     }
 
     public function authorize(ActionRequest $request):bool
     {
-        return $request->user()->hasAnyPermission(['ep-applications-manage', 'ep-applications-comment', 'ep-applications-approve']);
+        return $request->user()->hasAnyRole(['super-user', 'super-admin']) || $request->user()->hasAnyPermission(['ep-applications-manage', 'ep-applications-comment', 'ep-applications-approve']);
     }
 
     private function getSubmissionStatusesForUser(User $user): array

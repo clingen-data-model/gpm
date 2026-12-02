@@ -10,12 +10,14 @@ class InactivationReviewers
 {
     public function group(Group $panel, string $stage): ?Group
     {
-        $assignee = app(ApplicationSubmissionAssignNextAction::class)->resolveAssignedGroup($panel);
-        $type = match ($assignee) {
-            (int) config('next_actions.assignees.gene-curation-core-group.id') => 'gcep',
-            (int) config('next_actions.assignees.somatic-curation-core-group.id') => 'scvcep',
-            default => 'vcep',
+        // Inactivation reviewer responsibility is independent of application Next Actions.
+        $type = match (true) {
+            $panel->is_gcep => 'gcep',
+            $panel->is_vcep => 'vcep',
+            $panel->is_scvcep => 'scvcep',
+            default => null,
         };
+        if (!$type) return null;
         $uuid = $stage === 'oc' ? config('inactivation.oc_group') : config("inactivation.core_groups.$type");
         return $uuid ? Group::where('uuid', $uuid)->first() : null;
     }
@@ -35,7 +37,7 @@ class InactivationReviewers
         $group = $this->group($panel, $stage);
         if (!$group) return collect();
         return $group->members()->isActive()->with('person.user')->get()
-            ->filter(fn ($m) => $m->person?->user && $this->allows($m->person->user, $panel, $stage, false))
+            ->filter(fn ($m) => $m->person?->user && $this->allows($m->person->user, $panel, $stage, false, true))
             ->pluck('person.email');
     }
 }

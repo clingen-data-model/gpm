@@ -151,6 +151,7 @@ export default {
             showModal: false,
             loading: false,
             saving: false,
+            inactivation: {},
             lastSaved: null
         }
     },
@@ -274,6 +275,7 @@ export default {
                 .then(response => {
                     const mergedData = {...this.annualUpdate.data, ...response.data.data}
                     const reviewData = response.data;
+                    this.inactivation = reviewData.inactivation || {};
                     if (Number.parseInt(this.year) === 2024) {
                         // clear a few fields that are no longer used or where the meaning has changed
                         delete mergedData.expert_panels_change;
@@ -305,7 +307,8 @@ export default {
             if (this.annualUpdate.completed_at) return;
             try {
                 this.saving = true;
-                await api.put( `/api/groups/${this.group.uuid}/expert-panel/annual-updates/${this.annualUpdate.id}`,  payload);
+                const response = await api.put( `/api/groups/${this.group.uuid}/expert-panel/annual-updates/${this.annualUpdate.id}`,  payload);
+                this.inactivation = response.data.inactivation || {};
                 this.saving = false;
                 this.lastSaved = new Date();
             } catch (error) {
@@ -346,7 +349,7 @@ export default {
       Your annual update was submitted on {{ formatDate(annualUpdate.completed_at) }}
     </static-alert>
 
-    <SubmitterInformation v-model="annualUpdate" :errors="errors" />
+    <SubmitterInformation v-model="annualUpdate" :errors="errors" :inactivation="inactivation" />
 
     <!-- <div v-if="group.is_vcep || (group.is_gcep && annualUpdate.data.ep_activity == 'active') "> -->
     <div>

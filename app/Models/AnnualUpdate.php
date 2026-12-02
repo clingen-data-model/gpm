@@ -149,6 +149,7 @@ class AnnualUpdate extends Model
                     ? $this->submitter->person->email
                     : null,
                 'grant' => $this->getDataOrNull('grant'),
+                'ep_activity' => $this->getDataOrNull('ep_activity'),
                 'submitted_inactive_form' => $this->getDataOrNull('submitted_inactive_form'),
                 'membership_attestation' => $this->getDataOrNull('membership_attestation'),
                 'funding' => $this->getDataOrNull('funding'), // obsolete 2024
@@ -175,7 +176,6 @@ class AnnualUpdate extends Model
             $result = array_merge(
                 $result,
                 [
-                    'ep_activity' => $this->getDataOrNull('ep_activity'),
                     'gci_use' => $this->getDataOrNull('gci_use'),
                     'gci_use_details' => $this->getDataOrNull('gci_use_details'),
                     'gt_gene_list' => $this->getDataOrNull('gt_gene_list'),

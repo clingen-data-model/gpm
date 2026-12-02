@@ -9,6 +9,7 @@ export default {
     },
     props: {
         ...mirror.props,
+        inactivation: { type: Object, default: () => ({}) },
         errors: {
             type: Object,
             required: true
@@ -25,13 +26,22 @@ export default {
     data () {
         return {
             grants: ['Broad/Geisinger', 'Stanford/Baylor', 'UNC', 'Unsure'],
-            activityOptions: [
+            gcepActivityOptions: [
                 {value: 'active', label: 'Active - Group meets on a routine basis and/or is on hiatus but planning to reconvene to recurate.'},
                 {value: 'inactive', label: 'Inactive - The group is no longer routinely meeting, and plans to, or has, transferred the responsibility of re-curating has been to a different GCEP.'}
             ]
         };
     },
     computed: {
+        activityOptions () {
+            return this.workingCopy.expert_panel.is_gcep ? this.gcepActivityOptions : [
+                { value: 'active', label: 'Active - The group continues to maintain its variant classifications, plans to resume activities, or intends to expand its scope.' },
+                { value: 'inactive', label: 'Inactive - The group has completed its initial scope of work and does not plan to continue maintaining its classifications or expand its scope.' },
+            ];
+        },
+        inactivationStatus () {
+            return { draft: 'Draft', submitted: 'Submitted', revision_requested: 'Revision Requested', pending_oc_review: 'Pending OC Review', approved: 'Approved' }[this.inactivation.status];
+        },
         members () {
             return this.workingCopy.expert_panel.group.members.filter(m => m !== null);
         },
@@ -80,7 +90,6 @@ export default {
     />
 
     <input-row
-      v-if="workingCopy.expert_panel.is_gcep"
       v-model="workingCopy.data.ep_activity"
       label="What is the current activity status of the EP?"
       type="radio-group"
@@ -90,23 +99,18 @@ export default {
       :disabled="isComplete"
     />
 
-    <transition name="slide-fade-down">
-      <input-row
-        v-if="workingCopy.data.ep_activity == 'inactive'"
-        v-model="workingCopy.data.submitted_inactive_form"
-        label="Have you submitted an Inactive GCEP form to the CDWG Oversight Committee?"
-        type="radio-group"
-        :options="[{value: 'yes'}, {value: 'no'}]"
-        :disabled="isComplete"
-        vertical
-      />
-    </transition>
-
-    <transition name="slide-fade-down">
-      <p v-if="workingCopy.data.submitted_inactive_form == 'no'" class="ml-4 alert-warning p-2 rounded-lg">
-        You must complete and submit the <a href="https://docs.google.com/document/d/13m4xeuh-GDHbYciQYHu1CiE_6HI-Xz_6_-yp8q2Ybp4/edit?usp=sharing" target="inacive-form">ClinGen Inactive GCEP Form</a>
-      </p>
-    </transition>
+    <div v-if="inactivation.url" class="ml-4 p-2">
+      <p>Current Inactivation Request status: {{ inactivationStatus }}</p>
+      <a :href="inactivation.url" class="underline">View Inactivation Request</a>
+    </div>
+    <p v-else-if="workingCopy.data.ep_activity === 'inactive' && !isComplete" class="ml-4 alert-warning p-2 rounded-lg">
+      An Inactivation Request is required to formally change your Expert Panel's status.
+      <span v-if="inactivation.can_create">A draft will be created when you save this Annual Update.</span>
+      <span v-else>Your Annual Update can be saved. Ask an EP Coordinator, Super User, or Super Admin to start the Inactivation Request.</span>
+    </p>
+    <p v-if="workingCopy.data.submitted_inactive_form" class="ml-4 p-2">
+      Historical Annual Update answer — submitted inactive form: {{ workingCopy.data.submitted_inactive_form }}.
+    </p>
   </ApplicationSection>
 </template>
 <style scoped>

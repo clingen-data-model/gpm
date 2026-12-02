@@ -76,6 +76,7 @@ class AnnualUpdateSubmit
                 'exists:group_members,id',
             ],
             'publications_reviewed' => 'required|boolean|accepted',
+            'ep_activity' => 'nullable|in:active,inactive',
             'grant' => 'required|in:Broad/Geisinger,Stanford/Baylor,UNC,Unsure',
             'membership_attestation' => 'exclude_if:ep_activity,inactive|required',
             'goals' => 'exclude_if:ep_activity,inactive|required',
@@ -99,7 +100,6 @@ class AnnualUpdateSubmit
             $requirements = array_merge(
                 $requirements,
                 [
-                    'submitted_inactive_form' => 'nullable|required_if:ep_activity,inactive|in:yes,no',
                     'gci_use' => 'exclude_if:ep_activity,inactive|required|in:yes,no',
                     'gci_use_details' => 'exclude_if:ep_activity,inactive|required_if:gci_use,no',
                     'gt_gene_list' => 'exclude_if:ep_activity,inactive|required|in:yes,no',

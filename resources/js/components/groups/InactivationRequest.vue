@@ -5,7 +5,7 @@ import { api } from '@/http';
 import ContactListSelector from '@/components/forms/ContactListSelector.vue';
 import SearchSelect from '@/components/forms/SearchSelect.vue';
 import ModalDialog from '@/components/ModalDialog.vue';
-import InactivationParentSelect from '@/components/groups/InactivationParentSelect.vue';
+import { inactivationError } from './inactivationErrors';
 import InactivationReviewPanel from '@/components/groups/InactivationReviewPanel.vue';
 import InactivationTextField from '@/components/groups/InactivationTextField.vue';
 
@@ -25,7 +25,7 @@ const confirmDelete = ref(false);
 const fileInput = ref(null);
 const receiverLoading = ref(false);
 let receiverSequence = 0;
-const sections = ['A. Contact information', 'B. Transfer panel', 'C. Public-facing text', 'D. Notes and recordings', 'E. Final curation report', 'F. Publications', 'G. Additional opportunities'];
+const sections = ['A. Contact Information', 'B. Transfer Panel', 'C. Public-facing Text', 'D. Notes and Recordings', 'E. Final Curation Report', 'F. Publications', 'G. Additional Opportunities'];
 const base = computed(() => `/api/groups/${props.group.uuid}/inactivation-request`);
 const editable = computed(() => item.value?.can_edit && !busy.value && !receiverLoading.value);
 const isGcep = computed(() => props.group.is_gcep);
@@ -35,6 +35,30 @@ const publicationsUrl = computed(() => `/groups/${props.group.uuid}?tab=publicat
 const selectedReceiver = computed(() => options.value.receiving_groups.find(g => g.id === Number(answers.value.receiving_group_id)) || null);
 const searchReceivers = text => options.value.receiving_groups.filter(g => `${g.name} ${g.affiliation_id} ${g.parent_name || ''}`.toLowerCase().includes((text || '').toLowerCase()));
 const statusLabel = computed(() => ({ draft: 'Draft', submitted: 'Submitted', revision_requested: 'Revision Requested', pending_oc_review: 'Pending OC Review', approved: 'Approved' })[item.value?.status]);
+
+const liveSummary = computed(() => ['draft', 'revision_requested'].includes(item.value?.status));
+const groupSummary = computed(() => liveSummary.value && item.value?.group_summary || {
+  name: answers.value.group_name, affiliation_id: answers.value.affiliation_id, parent_name: answers.value.parent_name,
+  parent_type: answers.value.parent_type || (props.group.is_scvcep ? 'sccdwg' : 'cdwg'),
+});
+const receivingSummary = computed(() => {
+  if (liveSummary.value) {
+    if (selectedReceiver.value) return selectedReceiver.value;
+    if (Number(item.value?.receiving_summary?.id) === Number(answers.value.receiving_group_id)) return item.value.receiving_summary;
+  }
+  return { name: answers.value.receiving_name, affiliation_id: answers.value.receiving_affiliation_id,
+    parent_name: answers.value.receiving_parent_name, parent_type: answers.value.receiving_parent_type };
+});
+const displayedErrors = computed(() => Object.entries(errors.value).map(([field, messages]) => ({ field, messages: [].concat(messages), ...inactivationError(field, sections) })));
+const sectionHasError = index => displayedErrors.value.some(error => error.section === index);
+// Clear only errors for edited answers, leaving unrelated server errors visible.
+watch(() => JSON.stringify(answers.value), (current, previous) => {
+  if (busy.value || !previous) return;
+  const before = JSON.parse(previous), after = JSON.parse(current);
+  for (const error of displayedErrors.value) {
+    if (JSON.stringify(before[error.root]) !== JSON.stringify(after[error.root])) delete errors.value[error.field];
+  }
+});
 
 function receive(data, replaceAnswers = true) {
   item.value = data;
@@ -100,6 +124,10 @@ const review = payload => run(async () => {
   if (item.value.can_edit) await loadOptions();
   message.value = item.value.status === 'approved' ? 'Request approved. The Expert Panel is now inactive.' : 'Review decision saved.';
   if (item.value.status === 'approved') emit('approved');
+});
+const judgement = payload => run(async () => {
+  receive((await api.post(`${base.value}/judgements`, { version: item.value.version, ...payload })).data.data);
+  message.value = 'OC judgement saved. The request is awaiting a Core decision; the EP status has not changed.';
 });
 const start = () => run(async () => {
   receive((await api.post(base.value)).data.data);
@@ -191,8 +219,9 @@ watch(() => props.group.uuid, uuid => { if (uuid) load(); }, { immediate: true }
     <div v-if="Object.keys(errors).length" role="alert" class="p-3 bg-red-50 text-red-800 border rounded">
       <p>Please address the following:</p>
       <ul>
-        <li v-for="(messages, field) in errors" :key="field">
-          <strong>{{ field }}:</strong> {{ messages.join(' ') }}
+        <li v-for="error in displayedErrors" :key="error.field">
+          <button v-if="error.section !== null && item" type="button" class="underline text-left font-semibold" @click="step = error.section">{{ error.label }}:</button>
+          <strong v-else>{{ error.label }}:</strong> {{ error.messages.join(' ') }}
         </li>
       </ul>
     </div>
@@ -213,23 +242,26 @@ watch(() => props.group.uuid, uuid => { if (uuid) load(); }, { immediate: true }
       <p v-if="item.submitter">Submitted by {{ item.submitter.name }}</p>
       <p v-if="item.approved_at">Approved by {{ item.approver?.name || 'Reviewer' }} on {{ new Date(item.approved_at).toLocaleDateString() }}.</p>
       <p v-if="item.status === 'revision_requested'" class="p-3 bg-yellow-50 rounded">Revisions requested. Resubmission will return to {{ item.review_stage === 'oc' ? 'OC Chairs' : 'Core Group' }} review.</p>
-      <InactivationReviewPanel v-if="item.status !== 'draft' || item.history?.length" :request="item" :busy="busy" :errors="errors" @review="review" />
+      <InactivationReviewPanel v-if="item.status !== 'draft' || item.history?.length" :request="item" :busy="busy" :errors="errors" @review="review" @judgement="judgement" />
       <p v-if="!item.can_edit" class="p-3 bg-gray-100 rounded">
         This request is read-only.
       </p>
       <nav aria-label="Inactivation form sections" class="flex flex-wrap gap-2">
-        <button v-for="(section, index) in sections" :key="section" type="button" class="btn btn-xs section-button" :class="{ 'section-active': step === index }" :aria-current="step === index ? 'step' : undefined" @click="step = index">
-          {{ section }}
+        <button v-for="(section, index) in sections" :key="section" type="button" class="btn btn-xs section-button" :class="{ 'section-active': step === index, 'section-error': sectionHasError(index) }" :aria-current="step === index ? 'step' : undefined" @click="step = index">
+          {{ section }}<span v-if="sectionHasError(index)" class="sr-only"> ? contains errors</span>
         </button>
       </nav>
       <h3>{{ sections[step] }}</h3>
       <fieldset :disabled="!editable" class="space-y-3">
         <template v-if="step === 0">
-          <label>Expert Panel affiliation name<input readonly v-model="answers.group_name"></label>
-          <label>Affiliation ID<input readonly v-model="answers.affiliation_id"></label>
-          <InactivationParentSelect :id="answers.parent_group_id" :name="answers.parent_name" :type="group.is_scvcep ? 'sccdwg' : 'cdwg'" :options="options.parent_groups" :readonly="!item.can_edit" :disabled="!editable" @select="parent => { answers.parent_group_id = parent?.id || null; answers.parent_name = parent?.name || null; }" />
+          <dl data-testid="group-summary" class="grid grid-cols-1 sm:grid-cols-2 gap-2 bg-gray-50 border rounded p-3">
+            <dt class="font-medium">Expert Panel Name</dt><dd>{{ groupSummary.name || 'Not assigned.' }}</dd>
+            <dt class="font-medium">Affiliation ID</dt><dd>{{ groupSummary.affiliation_id || 'Not assigned.' }}</dd>
+            <dt class="font-medium">Parent {{ groupSummary.parent_type === 'sccdwg' ? 'SC-CDWG' : 'CDWG' }}</dt><dd>{{ groupSummary.parent_name || 'Not assigned.' }}</dd>
+          </dl>
+          <p class="text-sm text-gray-600">This information comes from the group's GPM record. If it needs to be updated, please contact a GPM administrator before submitting the request.</p>
           <p>The liaison is a current or former member willing to respond to future ClinGen communications on behalf of this panel.</p>
-          <ContactListSelector v-model="answers.liaisons" :members="options.members" :disabled="!editable" label="EP liaisons" />
+          <ContactListSelector v-model="answers.liaisons" :members="options.members" :disabled="!editable" label="EP Grant Liaisons" />
           <label>Date of request<input v-model="answers.request_date" type="date"></label>
         </template>
         <template v-if="step === 1">
@@ -256,16 +288,17 @@ watch(() => props.group.uuid, uuid => { if (uuid) load(); }, { immediate: true }
             <p v-if="receiverLoading" role="status">
               Loading receiving panel contacts…
             </p>
-            <dl class="grid grid-cols-1 sm:grid-cols-2 gap-2 bg-gray-50 border rounded p-3">
+            <dl data-testid="receiving-summary" class="grid grid-cols-1 sm:grid-cols-2 gap-2 bg-gray-50 border rounded p-3">
               <dt class="font-medium">
-                Receiving panel name
-              </dt><dd>{{ answers.receiving_name || '—' }}</dd>
+                Receiving Expert Panel Name
+              </dt><dd>{{ receivingSummary.name || '—' }}</dd>
               <dt class="font-medium">
-                Receiving affiliation ID
-              </dt><dd>{{ answers.receiving_affiliation_id || '—' }}</dd>
+                Receiving Affiliation ID
+              </dt><dd>{{ receivingSummary.affiliation_id || '—' }}</dd>
+              <dt class="font-medium">Receiving Parent {{ receivingSummary.parent_type === 'sccdwg' ? 'SC-CDWG' : 'CDWG' }}</dt><dd>{{ receivingSummary.parent_name || 'Not assigned.' }}</dd>
             </dl>
-            <InactivationParentSelect :id="answers.receiving_parent_group_id" :name="answers.receiving_parent_name" :type="answers.receiving_parent_type || selectedReceiver?.parent_type || 'cdwg'" :options="options.parent_groups" :readonly="!item.can_edit" :disabled="!editable || !answers.receiving_group_id" @select="parent => { answers.receiving_parent_group_id = parent?.id || null; answers.receiving_parent_name = parent?.name || null; }" />
-            <ContactListSelector v-model="answers.receiving_liaisons" :members="options.receiving_members" :disabled="!editable" label="Receiving EP liaisons" />
+
+            <ContactListSelector v-model="answers.receiving_liaisons" :members="options.receiving_members" :disabled="!editable" label="Receiving EP Grant Liaisons" />
             <label v-if="!isGcep">Date of transfer discussion<input v-model="answers.transfer_discussion_date" type="date"></label>
             <label class="check"><input v-model="answers.transfer_attestation" type="checkbox">I attest that we have discussed transfer plans with the receiving panel and notified the appropriate CDWG.</label>
           </template>
@@ -335,19 +368,19 @@ watch(() => props.group.uuid, uuid => { if (uuid) load(); }, { immediate: true }
         <button class="btn" :disabled="step === 6" @click="step++">
           Next
         </button>
-        <button v-if="item.can_edit" class="btn" :disabled="!editable" @click="saveDraft">
+        <button v-if="item.can_edit" class="btn gray" :disabled="!editable" @click="saveDraft">
           {{ item.status === 'revision_requested' ? 'Save changes' : 'Save draft' }}
         </button>
-        <button v-if="item.can_edit && step === 6" class="btn" :disabled="!editable" @click="confirmSubmit = true">
+        <button v-if="item.can_edit && step === 6" class="btn blue" :disabled="!editable" @click="confirmSubmit = true">
           {{ item.status === 'revision_requested' ? 'Resubmit request' : 'Submit request' }}
         </button>
-        <button v-if="item.status === 'draft' && item.can_delete" type="button" class="btn btn-xs text-red-700 border-red-300 ml-auto" :disabled="!editable" @click="confirmDelete = true">
+        <button v-if="item.status === 'draft' && item.can_delete" type="button" class="btn red sm:ml-auto" :disabled="!editable" @click="confirmDelete = true">
           Delete Draft
         </button>
       </div>
       <div v-if="confirmSubmit && item.can_edit" class="border rounded p-3 space-y-3">
         <p>Submit this request? The form and its reports will become read-only. The official group status will remain unchanged.</p>
-        <button class="btn" :disabled="!editable" @click="submit">
+        <button class="btn blue" :disabled="!editable" @click="submit">
           Confirm submission
         </button><button class="btn ml-2" :disabled="busy" @click="confirmSubmit = false">
           Keep editing
@@ -380,5 +413,6 @@ input:not([type=checkbox]), select, textarea { display: block; width: 100%; bord
 fieldset:disabled input, fieldset:disabled textarea, fieldset:disabled select { background: #f9fafb; color: #374151; }
 .inactivation-request .section-button { background: #f3f4f6; border: 1px solid #d1d5db; color: #374151; white-space: normal; text-align: left; }
 .inactivation-request .section-button.section-active { background: #2563eb; border-color: #1d4ed8; color: white; font-weight: 600; }
-.inactivation-request .section-button:focus-visible { outline: 2px solid #1d4ed8; outline-offset: 3px; }
+.inactivation-request .section-button.section-error { border: 2px solid #b91c1c; box-shadow: 0 0 0 1px #b91c1c; }
+.inactivation-request button:focus-visible { outline: 2px solid #1d4ed8; outline-offset: 3px; }
 </style>

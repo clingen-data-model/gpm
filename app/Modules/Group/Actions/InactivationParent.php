@@ -6,6 +6,13 @@ use App\Modules\Group\Models\Group;
 
 class InactivationParent
 {
+    public static function summary(Group $group): array
+    {
+        return ['name' => $group->display_name, 'affiliation_id' => (string) $group->affiliation_id,
+            'parent_name' => self::name($group), 'parent_group_id' => self::id($group),
+            'parent_type' => $group->is_scvcep ? 'sccdwg' : 'cdwg'];
+    }
+
     public static function typeId(Group $group): int
     {
         return (int) config('groups.types.'.($group->is_scvcep ? 'sccdwg' : 'cdwg').'.id');

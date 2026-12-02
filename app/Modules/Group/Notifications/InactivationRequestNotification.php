@@ -21,6 +21,9 @@ class InactivationRequestNotification extends Notification implements ShouldQueu
     public function toMail($notifiable): MailMessage
     {
         $label = match ($this->action) {
+            'judgement_created' => 'OC judgement recorded; Core decision required',
+            'judgement_updated' => 'OC judgement changed; Core decision required',
+            'judgement_withdrawn' => 'OC judgement withdrawn; Core decision required',
             'revision_requested' => 'Revisions requested',
             'forwarded' => 'OC review requested',
             'approved' => 'Approved; Expert Panel is now inactive',

@@ -17,7 +17,7 @@ it('sends the actual report as multipart data through the configured Axios clien
   try {
     wrapper = mount(InactivationRequest, { props: { group: { uuid: 'group', is_gcep: true } } });
     await flushPromises();
-    await wrapper.findAll('button').find(b => b.text() === 'E. Final curation report').trigger('click');
+    await wrapper.findAll('button').find(b => b.text() === 'E. Final Curation Report').trigger('click');
     const file = new File(['report contents'], 'report.txt', { type: 'text/plain' });
     Object.defineProperty(wrapper.find('input[type="file"]').element, 'files', { value: [file] });
     await wrapper.findAll('button').find(b => b.text() === 'Upload report').trigger('click');

@@ -442,7 +442,7 @@ export default {
             </tr>
           </slot>
         </thead>
-        <tbody v-for="item in resolvedItems" :key="item.uuid">
+        <tbody v-for="item in resolvedItems" :key="item.activity_id || item.uuid">
           <tr :class="resolveRowClass(item)" @click="handleRowClick(item)">
             <td
               v-for="field in fields"

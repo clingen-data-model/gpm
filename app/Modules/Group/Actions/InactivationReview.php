@@ -32,6 +32,7 @@ class InactivationReview
                 $item->status = ExpertPanelInactivationRequest::REVISION_REQUESTED;
                 $item->revision_requested_at = now();
             } elseif ($action === 'forwarded') {
+                if ($item->forwarded_at) $item->review_round++;
                 $item->status = ExpertPanelInactivationRequest::PENDING_OC_REVIEW;
                 $item->review_stage = 'oc';
                 $item->forwarded_at = now();

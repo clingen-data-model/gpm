@@ -16,6 +16,8 @@ class ApplicationActivityResource extends JsonResource
     {
         return [
             'id' => $this->id,
+            'activity_type' => 'application',
+            'activity_id' => 'application:'.$this->uuid,
             'name' => $this->display_name,
             'uuid' => $this->uuid,
             'current_step' => $this->expertPanel->current_step,
