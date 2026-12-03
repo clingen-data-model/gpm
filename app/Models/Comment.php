@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use App\Models\CommentType;
+use App\Modules\Person\Models\Person;
 use App\Models\Traits\HasComments;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\SoftDeletes;
@@ -55,6 +56,11 @@ class Comment extends Model implements ContractsHasComments
     public function creator()
     {
         return $this->morphTo();
+    }
+
+    public function isOwnedBy(?Person $person): bool
+    {
+        return $person !== null && $this->creator_type === $person->getMorphClass() && $person->is($this->creator);
     }
 
     public function subject()

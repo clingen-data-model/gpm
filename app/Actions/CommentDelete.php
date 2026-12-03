@@ -23,9 +23,10 @@ class CommentDelete
         return $this->handle($comment);
     }
 
-    public function authorize(ActionRequest $request, Comment $comment):bool
+    public function authorize(ActionRequest $request):bool
     {
-        return $request->comment->creator_id == $request->user()->id || $request->user()->hasPermissionTo('comments-manage');
+        $comment = $request->route('comment');
+        return $comment->isOwnedBy($request->user()->person) || $request->user()->hasPermissionTo('comments-manage');
     }
 
 }
