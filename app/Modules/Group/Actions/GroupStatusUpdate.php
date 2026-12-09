@@ -2,6 +2,7 @@
 namespace App\Modules\Group\Actions;
 
 use App\Modules\Group\Models\Group;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Auth;
 use Lorisleiva\Actions\ActionRequest;
 use App\Modules\Group\Models\GroupStatus;
@@ -10,7 +11,6 @@ use Lorisleiva\Actions\Concerns\AsController;
 use App\Modules\Group\Events\GroupStatusUpdated;
 use App\Modules\Group\Http\Resources\GroupResource;
 use App\Modules\ExpertPanel\Events\ApplicationCompleted;
-use App\Modules\Group\Actions\RetireNonCoreMembers;
 
 class GroupStatusUpdate
 {
@@ -25,14 +25,16 @@ class GroupStatusUpdate
 
         $oldStatus = $group->status;
 
-        $group->update(['group_status_id' => $groupStatus->id]);
+        DB::transaction(function () use ($group, $groupStatus, $oldStatus) {
+            $group->update(['group_status_id' => $groupStatus->id]);
 
-        $targets = [ data_get(config('groups.statuses.retired'), 'id', 3), data_get(config('groups.statuses.inactive'), 'id', 5) ];
-        if (in_array($groupStatus->id, $targets, true)) {
-            app(RetireNonCoreMembers::class)->handle($group);
-        }
+            $targets = [config('groups.statuses.retired.id'), config('groups.statuses.inactive.id')];
+            if (in_array($groupStatus->id, $targets)) {
+                app(RetireNonCoreMembers::class)->handle($group, $groupStatus);
+            }
 
-        event(new GroupStatusUpdated($group, $groupStatus, $oldStatus));
+            event(new GroupStatusUpdated($group, $groupStatus, $oldStatus));
+        });
 
         return $group;
     }

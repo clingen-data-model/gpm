@@ -3,6 +3,7 @@
 namespace App\Console\Commands;
 
 use Illuminate\Console\Command;
+use Illuminate\Validation\ValidationException;
 use App\Modules\Group\Models\Group;
 use App\Modules\Group\Actions\RetireNonCoreMembers;
 
@@ -23,7 +24,12 @@ class BackfillRetireNonCoreMembers extends Command
 
         $total = 0;
         foreach ($groups as $group) {
-            $count = $action->handle($group);
+            try {
+                $count = $action->handle($group, $group->status);
+            } catch (ValidationException $e) {
+                $this->error(collect($e->errors())->flatten()->implode(' '));
+                return self::FAILURE;
+            }
             $this->info("Group {$group->id}: retired {$count} members");
             $total += $count;
         }
