@@ -301,9 +301,19 @@ class Group extends Model implements HasMembers, RecordsEvents, HasDocuments, Ha
         return $this->name.' '.$typeName;
     }
 
+    public static function coiRequiredStatusIds(): array
+    {
+        return [config('groups.statuses.active.id'), config('groups.statuses.applying.id')];
+    }
+
+    public function scopeHasCoiRequirement($query)
+    {
+        return $query->whereIn('group_status_id', static::coiRequiredStatusIds());
+    }
+
     public function getHasCoiRequirementAttribute()
     {
-        return $this->group_status_id == config('groups.statuses.active.id') || $this->group_status_id == config('groups.statuses.applying.id');
+        return in_array($this->group_status_id, static::coiRequiredStatusIds());
     }
 
     // DOMAIN

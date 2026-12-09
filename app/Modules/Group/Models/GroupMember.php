@@ -156,9 +156,7 @@ class GroupMember extends Model implements BelongsToGroup, BelongsToExpertPanel
     public function scopeHasPendingCoi($query)
     {
         return $query->isActive()
-            ->whereHas('group', function ($q) {
-                $q->whereIn('group_status_id', [config('groups.statuses.active.id'), config('groups.statuses.applying.id')]);
-            })
+            ->whereHas('group', fn ($q) => $q->hasCoiRequirement())
             ->whereDoesntHave('cois', function ($q) {
                 $q->where('completed_at', '>', Carbon::today()->subDays(365));
             });
