@@ -204,13 +204,6 @@ export default {
     this.$store.commit("groups/clearCurrentItem");
   },
   methods: {
-    async onGroupInfoSaved() {
-      this.showInfoEdit = false;
-      const newId = Number(this.group.group_status_id);
-      if (this.inactivationStatusIds.includes(newId)) {
-        await this.$store.dispatch('groups/getMembers', this.group);
-      }
-    },
     hideModal() {
       this.$router.replace({
         name: "GroupDetail",
@@ -349,6 +342,9 @@ export default {
     async handleInfoSaved() {
       this.showInfoEdit = false;
       await this.getGroup();
+      if (this.inactivationStatusIds.includes(Number(this.group.group_status_id))) {
+        await this.$store.dispatch('groups/getMembers', { group: this.group, force: true });
+      }
       this.$store.commit("pushSuccess", "Group info updated.");
     },
   },
