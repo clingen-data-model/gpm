@@ -14,12 +14,9 @@ class BackfillRetireNonCoreMembers extends Command
 
     public function handle(RetireNonCoreMembers $action): int
     {
-        $retiredId  = data_get(config('groups.statuses.retired'), 'id', 3);
-        $inactiveId = data_get(config('groups.statuses.inactive'), 'id', 5);
-
         $groups = Group::query()
             ->when($this->argument('groupId'), fn($q,$id) => $q->where('id',$id))
-            ->whereIn('group_status_id', [$retiredId, $inactiveId])
+            ->whereIn('group_status_id', Group::inactivationStatusIds())
             ->get();
 
         $total = 0;

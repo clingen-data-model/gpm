@@ -28,8 +28,7 @@ class GroupStatusUpdate
         DB::transaction(function () use ($group, $groupStatus, $oldStatus) {
             $group->update(['group_status_id' => $groupStatus->id]);
 
-            $targets = [config('groups.statuses.retired.id'), config('groups.statuses.inactive.id')];
-            if (in_array($groupStatus->id, $targets)) {
+            if (in_array($groupStatus->id, Group::inactivationStatusIds())) {
                 app(RetireNonCoreMembers::class)->handle($group, $groupStatus);
             }
 

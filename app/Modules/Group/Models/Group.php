@@ -301,6 +301,11 @@ class Group extends Model implements HasMembers, RecordsEvents, HasDocuments, Ha
         return $this->name.' '.$typeName;
     }
 
+    public static function inactivationStatusIds(): array
+    {
+        return [config('groups.statuses.retired.id'), config('groups.statuses.inactive.id')];
+    }
+
     public static function coiRequiredStatusIds(): array
     {
         return [config('groups.statuses.active.id'), config('groups.statuses.applying.id')];
