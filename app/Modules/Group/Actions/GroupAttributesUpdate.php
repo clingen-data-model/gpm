@@ -9,7 +9,6 @@ use App\Modules\ExpertPanel\Events\{
 use App\Modules\Group\Events\{
     GroupDescriptionUpdated,
     GroupNameUpdated,
-    GroupStatusUpdated,
     ParentUpdated
 };
 use App\Modules\Group\Models\{
@@ -36,6 +35,13 @@ class GroupAttributesUpdate
         array $attributes
     ): Group {
         $attributes = collect($attributes);
+
+        // Status first, via GroupStatusUpdate, so inactivation retires members and a refusal saves nothing else.
+        $statusId = $attributes->pull('group_status_id');
+        if ($statusId !== null) {
+            app(GroupStatusUpdate::class)->handle($group, GroupStatus::findOrFail($statusId));
+        }
+
         $group->fill($attributes->toArray());
         if ($group->isDirty()) {
             $updatedAttributes = $group->getDirty();
@@ -54,16 +60,6 @@ class GroupAttributesUpdate
 
             if (isset($updatedAttributes['description'])) {
                 event(new GroupDescriptionUpdated($group, $updatedAttributes['description'], $originalAttributes['description']));
-            }
-
-            if (isset($updatedAttributes['group_status_id'])) {
-                event(
-                    new GroupStatusUpdated(
-                        $group,
-                        GroupStatus::find($updatedAttributes['group_status_id']),
-                        GroupStatus::find($originalAttributes['group_status_id'])
-                    )
-                );
             }
 
             if (isset($updatedAttributes['parent_id'])) {

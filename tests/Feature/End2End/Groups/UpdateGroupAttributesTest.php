@@ -20,6 +20,7 @@ class UpdateGroupAttributesTest extends TestCase
     {
         parent::setup();
         $this->setupForGroupTest();
+        $this->setupRoles('grant-liaison', 'group');
 
         $this->user = $this->setupUser(permissions: ['groups-manage']);
         $this->group = Group::factory()->create(['group_status_id' => config('groups.statuses.active.id')]);

@@ -8,6 +8,7 @@ use App\Modules\Group\Models\GroupStatus;
 use App\Modules\Person\Models\Person;
 use App\Modules\Group\Actions\MemberAdd;
 use App\Modules\Group\Actions\GroupStatusUpdate;
+use App\Modules\Group\Actions\GroupAttributesUpdate;
 use App\Modules\Group\Events\MemberRetired;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Log;
@@ -56,6 +57,37 @@ class RetireNonCoreMembersOnInactivationTest extends TestCase
         $this->setStatus('retired');
 
         $this->assertStringContainsString('group status changed to Retired', $this->expert->fresh()->notes);
+    }
+
+    #[Test]
+    public function retires_members_when_status_changed_via_attributes_update()
+    {
+        app(GroupAttributesUpdate::class)->handle($this->group->fresh(), [
+            'name' => 'Renamed',
+            'group_status_id' => config('groups.statuses.retired.id'),
+        ]);
+
+        $this->assertNotNull($this->expert->fresh()->end_date);
+        $this->assertNull($this->coordinator->fresh()->end_date);
+        $this->assertEquals('Renamed', $this->group->fresh()->name);
+    }
+
+    #[Test]
+    public function attributes_update_saves_nothing_when_status_change_refused()
+    {
+        config(['groups.keep_roles_on_inactivation' => []]);
+
+        try {
+            app(GroupAttributesUpdate::class)->handle($this->group->fresh(), [
+                'name' => 'Renamed',
+                'group_status_id' => config('groups.statuses.inactive.id'),
+            ]);
+            $this->fail('Expected ValidationException');
+        } catch (ValidationException $e) {
+        }
+
+        $this->assertNotEquals('Renamed', $this->group->fresh()->name);
+        $this->assertEquals(config('groups.statuses.active.id'), $this->group->fresh()->group_status_id);
     }
 
     #[Test]
