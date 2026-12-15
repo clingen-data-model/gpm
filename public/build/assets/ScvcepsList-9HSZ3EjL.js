@@ -1,0 +1,2 @@
+import{A as o}from"./ApplicationsTable-gNE_JCHL.js";import{_ as t,c as s,f as c,a as n,b as p}from"./app-XD_dIThg.js";import"./router_aware_sort_and_filter-Bwij4H8v.js";const a={components:{ApplicationsTable:o}};function r(i,l,_,m,f,d){const e=n("ApplicationsTable");return p(),s("div",null,[c(e,{"ep-type-id":3})])}const $=t(a,[["render",r]]);export{$ as default};
+//# sourceMappingURL=ScvcepsList-9HSZ3EjL.js.map
