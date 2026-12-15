@@ -2,7 +2,6 @@
 import {ref, computed} from 'vue';
 import CoiDetail from '@/components/applications/CoiDetail.vue';
 import Person from '@/domain/person'
-import {kebabCase} from '@/string_utils.js'
 import {hasPermission, userIsPerson} from '@/auth_utils.js'
 
 export default {
@@ -79,9 +78,8 @@ export default {
 
         const getCoiRoute = (membership) => {
             return {
-                name: 'alt-coi',
+                name: 'coi',
                 params: {
-                    name: kebabCase(membership.group.name),
                     code: membership.group.coi_code
                 }
             }
@@ -160,10 +158,7 @@ export default {
                             &nbsp;
               <router-link
                 v-if="userIsPerson(person)"
-                :to="{
-                  name: 'alt-coi',
-                  params: {code: item.group.coi_code, name: kebabCase(item.group.name)}
-                }"
+                :to="getCoiRoute(item)"
                 class="btn btn-xs"
               >
                 Update COI
@@ -191,10 +186,7 @@ export default {
                             &nbsp;
               <router-link
                 v-if="userIsPerson(person)"
-                :to="{
-                  name: 'alt-coi',
-                  params: {code: item.group.coi_code, name: kebabCase(item.group.name)}
-                }"
+                :to="getCoiRoute(item)"
                 class="btn btn-xs"
               >
                 Update COI

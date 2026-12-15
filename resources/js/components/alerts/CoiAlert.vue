@@ -24,9 +24,8 @@ export default {
       <p>You have a pending <strong>COI</strong> disclosure for <strong>{{ groupName }}</strong>.</p>
       <router-link
         :to="{
-          name: 'alt-coi',
+          name: 'coi',
           params: {
-            name: groupName,
             code: membership.group.coi_code
           }
         }"

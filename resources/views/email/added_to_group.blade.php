@@ -6,7 +6,7 @@
 <p>
 @if ($group->isEp)
     Please complete your
-    <a href="{{url('/coi/'.$group->coi_code)}}">
+    <a href="{{$group->coiUrl}}">
         Conflict of Interest Disclosure
     </a>
     for this group.

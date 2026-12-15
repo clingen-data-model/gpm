@@ -28,6 +28,25 @@ class CoiResponseStoreTest extends TestCase
     }
 
     #[Test]
+    public function rejects_submission_for_another_users_membership()
+    {
+        Sanctum::actingAs($this->setupUser());
+        $this->makeRequest()->assertForbidden();
+    }
+
+    #[Test]
+    public function permits_administrative_submission()
+    {
+        $this->setupRoles('super-admin');
+        $this->user->assignRole('super-admin');
+        $otherMember = GroupMember::factory()->create();
+        $data = $this->makeDefaultData();
+        $data['group_member_id'] = $otherMember->id;
+        $this->makeRequest($data, $otherMember->group->coi_code)->assertOk();
+        $this->assertDatabaseHas('cois', ['group_member_id' => $otherMember->id]);
+    }
+
+    #[Test]
     public function responds_404_if_group_with_code_not_found()
     {
         $this->makeRequest(code: 'blahblahblah')

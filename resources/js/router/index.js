@@ -117,11 +117,12 @@ const routes = [
     {
         name: 'alt-coi',
         path: '/expert-panels/:name/coi/:code',
-        component: () => import('@/views/Coi.vue'),
-        props: true,
-        meta: {
-            protected: true
-        }
+        redirect: to => ({
+            name: 'coi',
+            params: { code: to.params.code },
+            query: to.query,
+            hash: to.hash,
+        }),
     },
     {
         name: 'about',

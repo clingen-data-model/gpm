@@ -56,7 +56,7 @@ async function adminCompleteCoi (membership) {
       >
         <router-link
           class="font-bold link"
-          :to="`/coi/${membership.group.coi_code}`"
+          :to="{ name: 'coi', params: { code: membership.group.coi_code } }"
         >
           {{ membership.group.display_name }}
         </router-link>
