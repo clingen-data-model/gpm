@@ -31,6 +31,8 @@ use App\Http\Controllers\Api\DocumentationController;
 use App\Http\Controllers\ImpersonateSearchController;
 use App\Modules\User\Http\Controllers\CurrentUserController;
 use App\Actions\PublicationLookup;
+use Laravel\Sanctum\Http\Middleware\EnsureFrontendRequestsAreStateful;
+use App\Http\Middleware\AuthorizeClingenPeopleClient;
 
 /*
 |--------------------------------------------------------------------------
@@ -42,6 +44,13 @@ use App\Actions\PublicationLookup;
 | is assigned the "api" middleware group. Enjoy building your API!
 |
 */
+
+Route::prefix('clingen/v1')
+    ->withoutMiddleware(EnsureFrontendRequestsAreStateful::class)
+    ->middleware(AuthorizeClingenPeopleClient::using('clingen-people-read'))
+    ->group(function () {
+        Route::get('/people/{person:uuid}', \App\Actions\ClingenPersonFind::class);
+    });
 
 Route::group(['middleware' => ['guest']], function () {
     Route::post('/send-reset-password-link', [AuthController::class, 'sendResetPasswordLink']);

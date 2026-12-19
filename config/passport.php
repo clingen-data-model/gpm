@@ -1,7 +1,7 @@
 <?php
 
 return [
-
+    
     /*
     |--------------------------------------------------------------------------
     | Encryption Keys
@@ -14,21 +14,8 @@ return [
     */
 
     'private_key' => env('PASSPORT_PRIVATE_KEY'),
-
     'public_key' => env('PASSPORT_PUBLIC_KEY'),
-
-    /*
-    |--------------------------------------------------------------------------
-    | Client UUIDs
-    |--------------------------------------------------------------------------
-    |
-    | By default, Passport uses auto-incrementing primary keys when assigning
-    | IDs to clients. However, if Passport is installed using the provided
-    | --uuids switch, this will be set to "true" and UUIDs will be used.
-    |
-    */
-
-    'client_uuids' => true,
+    'connection' => env('PASSPORT_CONNECTION', env('DB_CONNECTION', 'mysql')),
 
     /*
     |--------------------------------------------------------------------------
@@ -59,8 +46,8 @@ return [
 
     'storage' => [
         'database' => [
-            'connection' => env('DB_CONNECTION', 'mysql'),
+            'connection' => env('PASSPORT_CONNECTION', env('DB_CONNECTION', 'mysql')),
         ],
     ],
-
+    
 ];

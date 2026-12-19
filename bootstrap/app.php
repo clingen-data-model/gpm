@@ -52,4 +52,11 @@ $app->singleton(
 |
 */
 
+$app->afterResolving(Illuminate\Contracts\Http\Kernel::class, function ($kernel) {
+    $kernel->addToMiddlewarePriorityBefore(
+        Illuminate\Routing\Middleware\SubstituteBindings::class,
+        App\Http\Middleware\AuthorizeClingenPeopleClient::class
+    );
+});
+
 return $app;
